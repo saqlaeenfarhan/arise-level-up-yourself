@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icons/arise_logo.png" alt="ARISE App Logo" width="140" />
+</p>
+
 # ARISE: Level Up Yourself
 
 A *Solo Leveling*-inspired **Android & iOS** real-life progression app built with **Flutter**. Create fully customizable real-life stats (Coding, Fitness, Strength, Reading, Focus, or anything you want), level them up directly through recurring quests and multi-step Dungeon/Boss goals, and stay accountable with a forgiving **Rolling Window Consistency Engine** instead of brittle streak counters.
