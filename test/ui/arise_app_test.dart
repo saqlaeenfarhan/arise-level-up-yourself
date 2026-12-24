@@ -137,6 +137,17 @@ void main() {
     await tester.tap(find.byKey(const Key('monarch_theme_switch')));
     await flushAsync(tester);
     expect(find.text('Active: Shadow Monarch Violet'), findsOneWidget);
+
+    // Edit Player Name in Settings (regression test for dialog controller disposal)
+    await tester.tap(find.byKey(const Key('edit_player_name_tile')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('edit_player_name_field')),
+      'Shadow Player',
+    );
+    await tester.tap(find.byKey(const Key('save_player_name_btn')));
+    await flushAsync(tester);
+    expect(find.text('Shadow Player'), findsOneWidget);
   });
 
   testWidgets(

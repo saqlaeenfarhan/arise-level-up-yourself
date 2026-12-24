@@ -17,30 +17,12 @@ class SettingsView extends StatelessWidget {
   final SystemController controller;
 
   Future<void> _editPlayerName(BuildContext context) async {
-    final textController =
-        TextEditingController(text: controller.profile.playerName);
     final updated = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('EDIT PLAYER NAME'),
-        content: TextField(
-          controller: textController,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Player Name'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('CANCEL'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(textController.text.trim()),
-            child: const Text('SAVE'),
-          ),
-        ],
+      builder: (_) => _EditPlayerNameDialog(
+        initialName: controller.profile.playerName,
       ),
     );
-    textController.dispose();
     if (updated != null && updated.isNotEmpty) {
       await controller
           .updateProfile(controller.profile.copyWith(playerName: updated));
@@ -147,6 +129,7 @@ class SettingsView extends StatelessWidget {
                 child: Column(
                   children: [
                     ListTile(
+                      key: const Key('edit_player_name_tile'),
                       contentPadding: EdgeInsets.zero,
                       leading: Icon(Icons.person_outline, color: hud.primary),
                       title: const Text('Player Name'),
@@ -403,6 +386,62 @@ class SettingsView extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _EditPlayerNameDialog extends StatefulWidget {
+  const _EditPlayerNameDialog({required this.initialName});
+
+  final String initialName;
+
+  @override
+  State<_EditPlayerNameDialog> createState() => _EditPlayerNameDialogState();
+}
+
+class _EditPlayerNameDialogState extends State<_EditPlayerNameDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialName);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    Navigator.of(context).pop(_controller.text.trim());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('EDIT PLAYER NAME'),
+      content: TextField(
+        key: const Key('edit_player_name_field'),
+        controller: _controller,
+        autofocus: true,
+        textCapitalization: TextCapitalization.words,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => _submit(),
+        decoration: const InputDecoration(labelText: 'Player Name'),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('CANCEL'),
+        ),
+        FilledButton(
+          key: const Key('save_player_name_btn'),
+          onPressed: _submit,
+          child: const Text('SAVE'),
+        ),
+      ],
     );
   }
 }
