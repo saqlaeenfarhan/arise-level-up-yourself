@@ -25,6 +25,7 @@ class BossEditorSheet extends StatefulWidget {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (_) => BossEditorSheet(
         controller: controller,
         existingBoss: existingBoss,
@@ -46,6 +47,7 @@ class _BossEditorSheetState extends State<BossEditorSheet> {
   DateTime? _deadlineAt;
   late Map<String, int> _selectedStatXp;
   late List<String> _steps;
+  bool _submitting = false;
 
   @override
   void initState() {
@@ -60,7 +62,10 @@ class _BossEditorSheetState extends State<BossEditorSheet> {
       if (b != null)
         for (final r in b.statRewards) r.statId: r.xpAmount,
     };
-    if (_selectedStatXp.isEmpty && widget.controller.activeStats.isNotEmpty) {
+    // Only auto-attach default stat when creating a brand-new boss goal.
+    if (b == null &&
+        _selectedStatXp.isEmpty &&
+        widget.controller.activeStats.isNotEmpty) {
       _selectedStatXp[widget.controller.activeStats.first.id] = 150;
     }
   }
@@ -83,35 +88,88 @@ class _BossEditorSheetState extends State<BossEditorSheet> {
   }
 
   Future<void> _pickDeadline() async {
-    final now = DateTime.now();
+    final today = SystemDateUtils.dateOnly(DateTime.now());
+    final existingDeadline =
+        _deadlineAt != null ? SystemDateUtils.dateOnly(_deadlineAt!) : null;
+    final firstDate =
+        (existingDeadline != null && existingDeadline.isBefore(today))
+            ? existingDeadline
+            : today;
+    final lastDate = SystemDateUtils.addDays(today, 365 * 3);
+    final rawInitial = existingDeadline ?? SystemDateUtils.addDays(today, 30);
+    final initialDate = rawInitial.isAfter(lastDate)
+        ? lastDate
+        : (rawInitial.isBefore(firstDate) ? firstDate : rawInitial);
+
     final picked = await showDatePicker(
       context: context,
-      initialDate: _deadlineAt ?? now.add(const Duration(days: 30)),
-      firstDate: now,
-      lastDate: now.add(const Duration(days: 365 * 3)),
+      initialDate: initialDate,
+      firstDate: firstDate,
+      lastDate: lastDate,
     );
-    if (picked != null) {
-      setState(() => _deadlineAt = picked);
-    }
+    if (!mounted || picked == null) return;
+    setState(() => _deadlineAt = SystemDateUtils.dateOnly(picked));
   }
 
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;
-    final rewards = _selectedStatXp.entries
-        .where((e) => e.value > 0)
-        .map((e) => QuestStatReward(statId: e.key, xpAmount: e.value))
-        .toList();
+    if (_submitting || !_formKey.currentState!.validate()) return;
+    setState(() => _submitting = true);
+    try {
+      final rewards = _selectedStatXp.entries
+          .where((e) => e.value > 0)
+          .map((e) => QuestStatReward(statId: e.key, xpAmount: e.value))
+          .toList();
 
-    await widget.controller.saveBossGoal(
-      existingId: widget.existingBoss?.id,
-      title: _titleController.text,
-      description: _descController.text,
-      rank: _rank,
-      deadlineAt: _deadlineAt,
-      statRewards: rewards,
-      stepTitles: _steps,
+      await widget.controller.saveBossGoal(
+        existingId: widget.existingBoss?.id,
+        title: _titleController.text,
+        description: _descController.text,
+        rank: _rank,
+        deadlineAt: _deadlineAt,
+        statRewards: rewards,
+        stepTitles: _steps,
+      );
+      if (mounted) Navigator.of(context).pop();
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _delete() async {
+    final boss = widget.existingBoss;
+    if (boss == null || _submitting) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('DELETE DUNGEON GOAL?'),
+        content: Text(
+          'Delete "${boss.title}" and all its checkpoints? Any XP already earned in your stats is preserved.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('CANCEL'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: ctx.hud.dangerSolid,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('DELETE'),
+          ),
+        ],
+      ),
     );
-    if (mounted) Navigator.of(context).pop();
+    if (confirmed == true) {
+      setState(() => _submitting = true);
+      try {
+        await widget.controller.deleteBossGoal(boss.id);
+        if (mounted) Navigator.of(context).pop();
+      } finally {
+        if (mounted) setState(() => _submitting = false);
+      }
+    }
   }
 
   @override
@@ -139,12 +197,10 @@ class _BossEditorSheetState extends State<BossEditorSheet> {
                       : 'Edit Boss Goal',
                   trailing: widget.existingBoss != null
                       ? IconButton(
-                          icon: Icon(Icons.delete_outline, color: hud.danger),
-                          onPressed: () async {
-                            await widget.controller
-                                .deleteBossGoal(widget.existingBoss!.id);
-                            if (context.mounted) Navigator.of(context).pop();
-                          },
+                          tooltip: 'Delete dungeon goal',
+                          icon:
+                              Icon(Icons.delete_outline, color: hud.dangerText),
+                          onPressed: _submitting ? null : _delete,
                         )
                       : null,
                 ),
@@ -153,6 +209,7 @@ class _BossEditorSheetState extends State<BossEditorSheet> {
                   key: const Key('boss_title_input'),
                   controller: _titleController,
                   textCapitalization: TextCapitalization.sentences,
+                  textInputAction: TextInputAction.next,
                   decoration: const InputDecoration(
                     labelText: 'Boss / Milestone Title',
                     hintText: 'e.g., Launch Portfolio App, Run a 10K',
@@ -163,6 +220,7 @@ class _BossEditorSheetState extends State<BossEditorSheet> {
                 const SizedBox(height: 10),
                 TextFormField(
                   controller: _descController,
+                  textInputAction: TextInputAction.next,
                   decoration: const InputDecoration(
                     labelText: 'Objective Details (optional)',
                   ),
@@ -183,17 +241,18 @@ class _BossEditorSheetState extends State<BossEditorSheet> {
                   runSpacing: 8,
                   children: BossRank.values.map((r) {
                     final selected = r == _rank;
-                    final color = Color(r.colorHex);
+                    final color =
+                        r == BossRank.s ? hud.dangerText : Color(r.colorHex);
                     return ChoiceChip(
                       label: Text(r.label),
                       selected: selected,
-                      selectedColor: color.withValues(alpha: 0.22),
+                      selectedColor: hud.canvas.withValues(alpha: 0.78),
                       labelStyle: TextStyle(
                         color: selected ? color : hud.textSecondary,
                         fontWeight: FontWeight.w800,
                       ),
                       side: BorderSide(
-                        color: selected ? color : hud.borderMuted,
+                        color: selected ? color : hud.borderInteractive,
                       ),
                       onSelected: (_) => setState(() => _rank = r),
                     );
@@ -211,6 +270,7 @@ class _BossEditorSheetState extends State<BossEditorSheet> {
                   ),
                   trailing: _deadlineAt != null
                       ? IconButton(
+                          tooltip: 'Clear deadline',
                           icon: const Icon(Icons.close),
                           onPressed: () => setState(() => _deadlineAt = null),
                         )
@@ -236,6 +296,7 @@ class _BossEditorSheetState extends State<BossEditorSheet> {
                     Expanded(
                       child: TextField(
                         controller: _newStepController,
+                        textInputAction: TextInputAction.done,
                         decoration: const InputDecoration(
                           hintText: 'Add milestone step...',
                           isDense: true,
@@ -254,7 +315,6 @@ class _BossEditorSheetState extends State<BossEditorSheet> {
                   const SizedBox(height: 8),
                   ..._steps.asMap().entries.map((entry) {
                     return ListTile(
-                      dense: true,
                       contentPadding: EdgeInsets.zero,
                       leading: Text(
                         'F${entry.key + 1}',
@@ -265,7 +325,8 @@ class _BossEditorSheetState extends State<BossEditorSheet> {
                       ),
                       title: Text(entry.value),
                       trailing: IconButton(
-                        icon: const Icon(Icons.close, size: 18),
+                        tooltip: 'Remove checkpoint ${entry.value}',
+                        icon: const Icon(Icons.close, size: 20),
                         onPressed: () =>
                             setState(() => _steps.removeAt(entry.key)),
                       ),
@@ -287,67 +348,86 @@ class _BossEditorSheetState extends State<BossEditorSheet> {
                   final selected = _selectedStatXp.containsKey(stat.id);
                   final xp = _selectedStatXp[stat.id] ?? 150;
                   final color = Color(stat.colorHex);
+                  void toggleStat() {
+                    setState(() {
+                      if (selected) {
+                        _selectedStatXp.remove(stat.id);
+                      } else {
+                        _selectedStatXp[stat.id] = 150;
+                      }
+                    });
+                  }
+
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
+                        horizontal: 6,
+                        vertical: 4,
                       ),
                       decoration: BoxDecoration(
                         color: selected
-                            ? color.withValues(alpha: 0.12)
+                            ? hud.canvas.withValues(alpha: 0.65)
                             : hud.surfaceElevated,
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(
-                          color: selected ? color : hud.borderMuted,
+                          color: selected ? color : hud.borderInteractive,
                         ),
                       ),
                       child: Row(
                         children: [
-                          Checkbox(
-                            value: selected,
-                            activeColor: color,
-                            onChanged: (v) {
-                              setState(() {
-                                if (v == true) {
-                                  _selectedStatXp[stat.id] = 150;
-                                } else {
-                                  _selectedStatXp.remove(stat.id);
-                                }
-                              });
-                            },
-                          ),
                           Expanded(
-                            child: Text(
-                              '${stat.name} (${stat.code})',
-                              style: TextStyle(
-                                color: hud.textPrimary,
-                                fontWeight: FontWeight.w700,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: toggleStat,
+                              child: Row(
+                                children: [
+                                  Checkbox(
+                                    value: selected,
+                                    activeColor: color,
+                                    onChanged: (_) => toggleStat(),
+                                  ),
+                                  Expanded(
+                                    child: Text(
+                                      '${stat.name} (${stat.code})',
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: hud.textPrimary,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
                           if (selected) ...[
                             IconButton(
-                              icon: const Icon(Icons.remove_circle_outline,
-                                  size: 18),
-                              visualDensity: VisualDensity.compact,
+                              tooltip: 'Decrease ${stat.name} XP by 25',
+                              icon: const Icon(
+                                Icons.remove_circle_outline,
+                                size: 20,
+                              ),
                               onPressed: xp > 25
                                   ? () => setState(
-                                      () => _selectedStatXp[stat.id] = xp - 25)
+                                        () => _selectedStatXp[stat.id] =
+                                            xp - 25,
+                                      )
                                   : null,
                             ),
                             Text(
-                              '+$xp XP',
+                              '+$xp',
                               style: TextStyle(
                                 color: color,
                                 fontWeight: FontWeight.w900,
                               ),
                             ),
                             IconButton(
-                              icon:
-                                  const Icon(Icons.add_circle_outline, size: 18),
-                              visualDensity: VisualDensity.compact,
+                              tooltip: 'Increase ${stat.name} XP by 25',
+                              icon: const Icon(
+                                Icons.add_circle_outline,
+                                size: 20,
+                              ),
                               onPressed: () => setState(
                                 () => _selectedStatXp[stat.id] = xp + 25,
                               ),
@@ -363,7 +443,7 @@ class _BossEditorSheetState extends State<BossEditorSheet> {
                   width: double.infinity,
                   child: FilledButton(
                     key: const Key('save_boss_btn'),
-                    onPressed: _save,
+                    onPressed: _submitting ? null : _save,
                     child: Text(
                       widget.existingBoss == null
                           ? 'OPEN DUNGEON GATE'

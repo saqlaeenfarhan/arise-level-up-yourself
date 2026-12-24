@@ -81,43 +81,54 @@ class StatusView extends StatelessWidget {
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Player Level Core Box
-                        Container(
-                          width: 68,
-                          height: 68,
-                          decoration: BoxDecoration(
-                            color: hud.primary.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: hud.primary.withValues(alpha: 0.7),
-                              width: 1.5,
-                            ),
+                        // Player Level Core Box (scales cleanly at 200% text scale & 3-digit levels)
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            minWidth: 68,
+                            minHeight: 68,
                           ),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                'LV.',
-                                style: TextStyle(
-                                  color: hud.primary,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 1.5,
-                                ),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: hud.canvas.withValues(alpha: 0.65),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: hud.primary.withValues(alpha: 0.75),
+                                width: 1.5,
                               ),
-                              Text(
-                                '${level.level}',
-                                style: TextStyle(
-                                  color: hud.textPrimary,
-                                  fontSize: 26,
-                                  fontWeight: FontWeight.w900,
-                                  height: 1.05,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
+                            ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  'LV.',
+                                  style: TextStyle(
+                                    color: hud.primary,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 1.4,
+                                  ),
                                 ),
-                              ),
-                            ],
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    '${level.level}',
+                                    style: TextStyle(
+                                      color: hud.textPrimary,
+                                      fontSize: 26,
+                                      fontWeight: FontWeight.w900,
+                                      height: 1.05,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                         const SizedBox(width: 14),
@@ -146,44 +157,48 @@ class StatusView extends StatelessWidget {
                                 ],
                               ),
                               const SizedBox(height: 6),
-                              InkWell(
-                                onTap: () => TitlesSheet.show(
-                                  context,
-                                  controller: controller,
-                                ),
-                                borderRadius: BorderRadius.circular(6),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 2,
+                              Semantics(
+                                button: true,
+                                label:
+                                    'Equipped title: ${profile.activeTitle}. Tap to change',
+                                child: InkWell(
+                                  onTap: () => TitlesSheet.show(
+                                    context,
+                                    controller: controller,
                                   ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.military_tech_rounded,
-                                        size: 15,
-                                        color: hud.secondary,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Flexible(
-                                        child: Text(
-                                          'TITLE: ${profile.activeTitle}',
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: hud.secondary,
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w700,
-                                            letterSpacing: 0.6,
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: ConstrainedBox(
+                                    constraints:
+                                        const BoxConstraints(minHeight: 44),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.military_tech_rounded,
+                                          size: 16,
+                                          color: hud.secondary,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Flexible(
+                                          child: Text(
+                                            'TITLE: ${profile.activeTitle}',
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: hud.secondary,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              letterSpacing: 0.5,
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Icon(
-                                        Icons.chevron_right_rounded,
-                                        size: 16,
-                                        color: hud.textSecondary,
-                                      ),
-                                    ],
+                                        const SizedBox(width: 4),
+                                        Icon(
+                                          Icons.chevron_right_rounded,
+                                          size: 16,
+                                          color: hud.textSecondary,
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
@@ -237,33 +252,36 @@ class StatusView extends StatelessWidget {
                       height: 9,
                     ),
                     const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _HudMetricTile(
-                            label: 'OVERALL CONSISTENCY',
-                            value: overall.isCurrentlyFrozen
-                                ? 'FROZEN (${overall.overallPercent}%)'
-                                : '${overall.overallPercent}%',
-                            color: overall.isCurrentlyFrozen
-                                ? hud.frozen
-                                : (overall.failedCount > 0
-                                    ? hud.danger
-                                    : (overall.atRiskCount > 0
-                                        ? hud.atRisk
-                                        : hud.optimal)),
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            child: _HudMetricTile(
+                              label: 'OVERALL CONSISTENCY',
+                              value: overall.isCurrentlyFrozen
+                                  ? 'FROZEN (${overall.overallPercent}%)'
+                                  : '${overall.overallPercent}%',
+                              color: overall.isCurrentlyFrozen
+                                  ? hud.frozen
+                                  : (overall.failedCount > 0
+                                      ? hud.dangerText
+                                      : (overall.atRiskCount > 0
+                                          ? hud.atRisk
+                                          : hud.optimal)),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: _HudMetricTile(
-                            label: 'QUEST STATUS',
-                            value:
-                                '${overall.optimalCount} OPT • ${overall.atRiskCount} RISK • ${overall.failedCount} FAIL',
-                            color: hud.secondary,
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _HudMetricTile(
+                              label: 'QUEST STATUS',
+                              value:
+                                  '${overall.optimalCount} OPT · ${overall.atRiskCount} RISK · ${overall.failedCount} FAIL',
+                              color: hud.secondary,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -322,8 +340,10 @@ class StatusView extends StatelessWidget {
                           children: [
                             Text(
                               '[ ! ] ${failedQuests.length} QUEST${failedQuests.length == 1 ? '' : 'S'} FAILED',
+                              semanticsLabel:
+                                  'Alert: ${failedQuests.length} quest${failedQuests.length == 1 ? '' : 's'} failed',
                               style: TextStyle(
-                                color: hud.danger,
+                                color: hud.dangerText,
                                 fontWeight: FontWeight.w900,
                                 fontSize: 12.5,
                                 letterSpacing: 1.2,
@@ -459,15 +479,14 @@ class _HudMetricTile extends StatelessWidget {
             label,
             style: TextStyle(
               color: hud.textSecondary,
-              fontSize: 9.5,
+              fontSize: 10.5,
               fontWeight: FontWeight.w800,
-              letterSpacing: 1.0,
+              letterSpacing: 0.8,
             ),
           ),
           const SizedBox(height: 3),
           Text(
             value,
-            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: color,
               fontSize: 12,

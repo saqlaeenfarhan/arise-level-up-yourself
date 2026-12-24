@@ -29,33 +29,51 @@ class ConsistencyEngine {
     required List<FreezePeriod> freezes,
     DateTime? now,
   }) {
-    final today = SystemDateUtils.dateOnly(now ?? DateTime.now());
-    final todayKey = SystemDateUtils.toDateKey(today);
-    final windowDays = quest.windowDays.clamp(3, 90);
-    final graceDays = quest.graceDays.clamp(0, windowDays);
-    final threshold = quest.minThreshold.clamp(0.10, 1.0);
-
-    final rawWindowStart = SystemDateUtils.addDays(today, -(windowDays - 1));
-    final createdDay = SystemDateUtils.dateOnly(quest.createdAt);
-    DateTime effectiveStart =
-        rawWindowStart.isAfter(createdDay) ? rawWindowStart : createdDay;
-
-    if (quest.windowResetAt != null) {
-      final resetDay = SystemDateUtils.dateOnly(quest.windowResetAt!);
-      if (resetDay.isAfter(effectiveStart)) {
-        effectiveStart = resetDay;
-      }
-    }
-    if (effectiveStart.isAfter(today)) {
-      effectiveStart = today;
-    }
-
     final completedKeys = <String>{};
     for (final log in logs) {
       if (log.questId == quest.id && log.isCompleted) {
         completedKeys.add(log.dateKey);
       }
     }
+    return _evaluateCore(
+      quest: quest,
+      completedKeys: completedKeys,
+      freezes: freezes,
+      today: SystemDateUtils.dateOnly(now ?? DateTime.now()),
+      computeBuffer: true,
+    );
+  }
+
+  QuestConsistencyReport _evaluateCore({
+    required Quest quest,
+    required Set<String> completedKeys,
+    required List<FreezePeriod> freezes,
+    required DateTime today,
+    required bool computeBuffer,
+  }) {
+    final todayKey = SystemDateUtils.toDateKey(today);
+    final windowDays = quest.windowDays.clamp(3, 90);
+    final rawGrace = quest.graceDays.clamp(0, 14);
+    final effectiveGraceDays = quest.scheduleType == QuestScheduleType.weeklyTarget
+        ? math.max(rawGrace, 7)
+        : rawGrace;
+    final threshold = quest.minThreshold.clamp(0.10, 1.0);
+
+    final createdDay = SystemDateUtils.dateOnly(quest.createdAt);
+    DateTime baselineStart = createdDay;
+    if (quest.windowResetAt != null) {
+      final resetDay = SystemDateUtils.dateOnly(quest.windowResetAt!);
+      if (resetDay.isAfter(baselineStart)) {
+        baselineStart = resetDay;
+      }
+    }
+    if (baselineStart.isAfter(today)) {
+      baselineStart = today;
+    }
+
+    final rawWindowStart = SystemDateUtils.addDays(today, -(windowDays - 1));
+    final effectiveStart =
+        rawWindowStart.isAfter(baselineStart) ? rawWindowStart : baselineStart;
 
     final isFrozenToday = isDateFrozen(today, freezes);
     final isCompletedToday = completedKeys.contains(todayKey);
@@ -76,9 +94,22 @@ class ConsistencyEngine {
       final completed = completedKeys.contains(key);
 
       if (frozen) {
-        dailySnapshots.add(
-          QuestDaySnapshot(dateKey: key, state: DayCellState.frozen),
-        );
+        if (completed) {
+          // Bonus completion during Freeze Mode counts positively without adding debt.
+          completedCount++;
+          if (quest.scheduleType != QuestScheduleType.weeklyTarget) {
+            scheduledCount++;
+          } else {
+            activeElapsedDays++;
+          }
+          dailySnapshots.add(
+            QuestDaySnapshot(dateKey: key, state: DayCellState.completed),
+          );
+        } else {
+          dailySnapshots.add(
+            QuestDaySnapshot(dateKey: key, state: DayCellState.frozen),
+          );
+        }
         continue;
       }
 
@@ -103,7 +134,6 @@ class ConsistencyEngine {
         final scheduled = quest.isScheduledOnDate(day);
         if (!scheduled) {
           if (completed) {
-            // Bonus completion on an unscheduled day still counts positively.
             completedCount++;
             scheduledCount++;
             dailySnapshots.add(
@@ -137,30 +167,43 @@ class ConsistencyEngine {
       }
     }
 
+    double score;
     if (quest.scheduleType == QuestScheduleType.weeklyTarget) {
       if (activeElapsedDays > 0) {
         final targetPerWeek = quest.weeklyTarget.clamp(1, 7);
-        final expected = ((activeElapsedDays / 7.0) * targetPerWeek)
-            .ceil()
-            .clamp(1, activeElapsedDays);
-        scheduledCount = expected;
+        // Continuous prorating avoids false failures on Day 1 of a new week.
+        final expectedExact = (activeElapsedDays / 7.0) * targetPerWeek;
+        scheduledCount =
+            expectedExact.round().clamp(1, activeElapsedDays);
+        score = expectedExact <= 0
+            ? 1.0
+            : (completedCount / expectedExact).clamp(0.0, 1.0);
       } else {
         scheduledCount = 0;
+        score = 1.0;
       }
+    } else {
+      score = scheduledCount == 0
+          ? 1.0
+          : (completedCount / scheduledCount).clamp(0.0, 1.0);
     }
 
-    final double score = scheduledCount == 0
-        ? 1.0
-        : (completedCount / scheduledCount).clamp(0.0, 1.0);
     final int missedCount = math.max(0, scheduledCount - completedCount);
 
-    final int evaluatedUnits =
-        quest.scheduleType == QuestScheduleType.weeklyTarget
-            ? activeElapsedDays
-            : scheduledCount;
+    // Count total lifetime evaluated units since baselineStart so low-frequency
+    // weekday quests or small windows never get permanently stuck in CALIBRATING.
+    final int lifetimeEvaluatedUnits = _countLifetimeEvaluatedUnits(
+      quest: quest,
+      baselineStart: baselineStart,
+      today: today,
+      todayKey: todayKey,
+      completedKeys: completedKeys,
+      freezes: freezes,
+      cap: effectiveGraceDays,
+    );
 
     final ConsistencyStatus status;
-    if (evaluatedUnits < graceDays) {
+    if (lifetimeEvaluatedUnits < effectiveGraceDays) {
       status = ConsistencyStatus.calibrating;
     } else if (score + _eps < threshold) {
       status = ConsistencyStatus.failed;
@@ -170,13 +213,16 @@ class ConsistencyEngine {
       status = ConsistencyStatus.optimal;
     }
 
-    final int remainingMissBuffer = _computeMissBuffer(
-      status: status,
-      completedCount: completedCount,
-      scheduledCount: scheduledCount,
-      threshold: threshold,
-      windowDays: windowDays,
-    );
+    final int remainingMissBuffer = computeBuffer
+        ? _simulateMissBuffer(
+            quest: quest,
+            status: status,
+            completedKeys: completedKeys,
+            freezes: freezes,
+            today: today,
+            windowDays: windowDays,
+          )
+        : 0;
 
     return QuestConsistencyReport(
       questId: quest.id,
@@ -187,7 +233,8 @@ class ConsistencyEngine {
       missedCount: missedCount,
       threshold: threshold,
       windowDays: windowDays,
-      graceDays: graceDays,
+      graceDays: effectiveGraceDays,
+      evaluatedUnits: lifetimeEvaluatedUnits,
       remainingMissBuffer: remainingMissBuffer,
       isScheduledToday: isScheduledToday,
       isCompletedToday: isCompletedToday,
@@ -198,27 +245,91 @@ class ConsistencyEngine {
     );
   }
 
-  int _computeMissBuffer({
+  int _countLifetimeEvaluatedUnits({
+    required Quest quest,
+    required DateTime baselineStart,
+    required DateTime today,
+    required String todayKey,
+    required Set<String> completedKeys,
+    required List<FreezePeriod> freezes,
+    required int cap,
+  }) {
+    if (cap <= 0) return 0;
+    final totalDays = SystemDateUtils.daysBetween(baselineStart, today) + 1;
+    var units = 0;
+    for (var i = 0; i < totalDays; i++) {
+      final day = SystemDateUtils.addDays(baselineStart, i);
+      final key = SystemDateUtils.toDateKey(day);
+      final frozen = isDateFrozen(day, freezes);
+      final isToday = key == todayKey;
+      final completed = completedKeys.contains(key);
+
+      if (frozen) {
+        if (completed) units++;
+      } else if (quest.scheduleType == QuestScheduleType.weeklyTarget) {
+        if (completed || !isToday) units++;
+      } else {
+        if (quest.isScheduledOnDate(day)) {
+          if (completed || !isToday) units++;
+        } else if (completed) {
+          units++;
+        }
+      }
+      if (units >= cap) return units;
+    }
+    return units;
+  }
+
+  /// Simulates future calendar days with zero additional completions, accounting
+  /// for real rolling-window drop-off, schedules, and freezes, and counts how many
+  /// consecutive scheduled misses the player can absorb before entering FAILED.
+  int _simulateMissBuffer({
+    required Quest quest,
     required ConsistencyStatus status,
-    required int completedCount,
-    required int scheduledCount,
-    required double threshold,
+    required Set<String> completedKeys,
+    required List<FreezePeriod> freezes,
+    required DateTime today,
     required int windowDays,
   }) {
-    if (status == ConsistencyStatus.failed || scheduledCount == 0) {
+    if (status == ConsistencyStatus.failed ||
+        status == ConsistencyStatus.calibrating) {
       return 0;
     }
-    var buffer = 0;
-    while (buffer < windowDays) {
-      final projectedDenominator = scheduledCount + buffer + 1;
-      final projectedScore = completedCount / projectedDenominator;
-      if (projectedScore + _eps >= threshold) {
-        buffer++;
-      } else {
+
+    var safeMisses = 0;
+    final maxLookaheadDays = math.min(windowDays * 2 + 7, 120);
+
+    for (var offset = 1; offset <= maxLookaheadDays; offset++) {
+      // Day that just became elapsed/missed when advancing to `today + offset`.
+      final elapsedDay = SystemDateUtils.addDays(today, offset - 1);
+      final elapsedKey = SystemDateUtils.toDateKey(elapsedDay);
+      final elapsedWasFrozen = isDateFrozen(elapsedDay, freezes);
+      final elapsedWasCompleted = completedKeys.contains(elapsedKey);
+      final elapsedWasScheduled = !elapsedWasFrozen &&
+          !elapsedWasCompleted &&
+          quest.isScheduledOnDate(elapsedDay);
+
+      if (!elapsedWasScheduled) {
+        continue;
+      }
+
+      final futureNow = SystemDateUtils.addDays(today, offset);
+      final projected = _evaluateCore(
+        quest: quest,
+        completedKeys: completedKeys,
+        freezes: freezes,
+        today: futureNow,
+        computeBuffer: false,
+      );
+
+      if (projected.status == ConsistencyStatus.failed) {
         break;
       }
+      safeMisses++;
+      if (safeMisses >= windowDays) break;
     }
-    return buffer;
+
+    return safeMisses;
   }
 
   OverallConsistencySummary evaluateOverall({
@@ -242,8 +353,10 @@ class ConsistencyEngine {
       );
     }
 
-    var scoreSum = 0.0;
-    var counted = 0;
+    var evaluatedScoreSum = 0.0;
+    var evaluatedCount = 0;
+    var allScoreSum = 0.0;
+    var allCount = 0;
     var optimal = 0;
     var atRisk = 0;
     var failed = 0;
@@ -252,8 +365,15 @@ class ConsistencyEngine {
     for (final quest in activeQuests) {
       final report = reports[quest.id];
       if (report == null) continue;
-      scoreSum += report.score;
-      counted++;
+      allScoreSum += report.score;
+      allCount++;
+      // Exclude un-evaluated calibrating quests (0 scheduled days) from inflating
+      // overallScore when evaluated quests exist.
+      if (report.status != ConsistencyStatus.calibrating ||
+          report.scheduledCount > 0) {
+        evaluatedScoreSum += report.score;
+        evaluatedCount++;
+      }
       switch (report.status) {
         case ConsistencyStatus.optimal:
           optimal++;
@@ -266,8 +386,17 @@ class ConsistencyEngine {
       }
     }
 
+    final double overallScore;
+    if (evaluatedCount > 0) {
+      overallScore = (evaluatedScoreSum / evaluatedCount).clamp(0.0, 1.0);
+    } else if (allCount > 0) {
+      overallScore = (allScoreSum / allCount).clamp(0.0, 1.0);
+    } else {
+      overallScore = 1.0;
+    }
+
     return OverallConsistencySummary(
-      overallScore: counted == 0 ? 1.0 : (scoreSum / counted).clamp(0.0, 1.0),
+      overallScore: overallScore,
       optimalCount: optimal,
       atRiskCount: atRisk,
       failedCount: failed,
@@ -287,7 +416,6 @@ class ConsistencyEngine {
     DateTime? now,
   }) {
     final today = SystemDateUtils.dateOnly(now ?? DateTime.now());
-    // Align grid end to the Sunday of the current week so rows are Mon..Sun.
     final daysUntilSunday = DateTime.sunday - today.weekday;
     final gridEnd = SystemDateUtils.addDays(today, daysUntilSunday);
     final totalDays = weeks * 7;
@@ -296,7 +424,9 @@ class ConsistencyEngine {
     final completedByDate = <String, Set<String>>{};
     for (final log in logs) {
       if (log.isCompleted) {
-        completedByDate.putIfAbsent(log.dateKey, () => <String>{}).add(log.questId);
+        completedByDate
+            .putIfAbsent(log.dateKey, () => <String>{})
+            .add(log.questId);
       }
     }
 

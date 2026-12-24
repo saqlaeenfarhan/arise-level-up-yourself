@@ -16,12 +16,24 @@ class ConsistencyHeatmap extends StatefulWidget {
 }
 
 class _ConsistencyHeatmapState extends State<ConsistencyHeatmap> {
-  HeatmapDayCell? _selected;
+  String? _selectedDateKey;
+
+  HeatmapDayCell? _resolveSelected() {
+    if (_selectedDateKey == null) return null;
+    for (final cell in widget.cells) {
+      if (cell.dateKey == _selectedDateKey) return cell;
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context) {
     final hud = context.hud;
     final weeks = (widget.cells.length / 7).ceil();
+    final selected = _resolveSelected();
+    const cellSize = 20.0;
+    const cellGap = 4.0;
+    const rowPitch = cellSize + cellGap;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -29,26 +41,30 @@ class _ConsistencyHeatmapState extends State<ConsistencyHeatmap> {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Weekday labels column
-            Column(
-              children: const ['M', '', 'W', '', 'F', '', 'S']
-                  .map(
-                    (lbl) => SizedBox(
-                      height: 17,
-                      width: 16,
-                      child: Center(
-                        child: Text(
-                          lbl,
-                          style: TextStyle(
-                            fontSize: 9,
-                            color: Color(0xFF7D93B2),
-                            fontWeight: FontWeight.w700,
+            ExcludeSemantics(
+              child: Column(
+                children: const ['M', '', 'W', '', 'F', '', 'S']
+                    .map(
+                      (lbl) => SizedBox(
+                        height: rowPitch,
+                        width: 18,
+                        child: Center(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              lbl,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: hud.textSecondary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  )
-                  .toList(),
+                    )
+                    .toList(),
+              ),
             ),
             const SizedBox(width: 6),
             Expanded(
@@ -58,21 +74,49 @@ class _ConsistencyHeatmapState extends State<ConsistencyHeatmap> {
                 child: Row(
                   children: List.generate(weeks, (weekIndex) {
                     return Padding(
-                      padding: const EdgeInsets.only(right: 3),
+                      padding: const EdgeInsets.only(right: cellGap),
                       child: Column(
                         children: List.generate(7, (dayIndex) {
                           final idx = weekIndex * 7 + dayIndex;
                           if (idx >= widget.cells.length) {
-                            return const SizedBox(width: 14, height: 14);
+                            return const SizedBox(
+                              width: cellSize,
+                              height: cellSize,
+                            );
                           }
                           final cell = widget.cells[idx];
+                          final isSelected = _selectedDateKey == cell.dateKey;
+                          final cellDesc = cell.isFuture
+                              ? '${cell.dateKey}, upcoming'
+                              : cell.isFrozen
+                                  ? '${cell.dateKey}, Freeze Mode active'
+                                  : '${cell.dateKey}, ${cell.completedQuests} of ${cell.scheduledQuests} quests completed'
+                                      '${cell.hasFailureEvent ? ', failure recorded' : ''}';
+
                           return Padding(
-                            padding: const EdgeInsets.only(bottom: 3),
-                            child: GestureDetector(
-                              onTap: cell.isFuture
-                                  ? null
-                                  : () => setState(() => _selected = cell),
-                              child: _buildCell(cell, hud),
+                            padding: const EdgeInsets.only(bottom: cellGap),
+                            child: Semantics(
+                              button: !cell.isFuture,
+                              selected: isSelected,
+                              enabled: !cell.isFuture,
+                              label: cellDesc,
+                              child: Material(
+                                color: Colors.transparent,
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(4),
+                                  onTap: cell.isFuture
+                                      ? null
+                                      : () => setState(
+                                            () => _selectedDateKey = cell.dateKey,
+                                          ),
+                                  child: _buildCell(
+                                    cell,
+                                    hud,
+                                    isSelected: isSelected,
+                                    size: cellSize,
+                                  ),
+                                ),
+                              ),
                             ),
                           );
                         }),
@@ -86,7 +130,7 @@ class _ConsistencyHeatmapState extends State<ConsistencyHeatmap> {
         ),
         const SizedBox(height: 10),
         Wrap(
-          spacing: 10,
+          spacing: 12,
           runSpacing: 6,
           children: [
             _LegendDot(color: hud.surfaceElevated, label: 'None'),
@@ -95,7 +139,11 @@ class _ConsistencyHeatmapState extends State<ConsistencyHeatmap> {
               label: 'Partial',
             ),
             _LegendDot(color: hud.primary, label: 'Full'),
-            _LegendDot(color: hud.frozen, label: 'Freeze'),
+            _LegendDot(
+              color: hud.frozen.withValues(alpha: 0.65),
+              showCenterDot: true,
+              label: 'Freeze',
+            ),
             _LegendDot(
               color: Colors.transparent,
               borderColor: hud.danger,
@@ -103,40 +151,44 @@ class _ConsistencyHeatmapState extends State<ConsistencyHeatmap> {
             ),
           ],
         ),
-        if (_selected != null) ...[
+        if (selected != null) ...[
           const SizedBox(height: 10),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              color: hud.surfaceElevated,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: hud.borderMuted),
-            ),
-            child: Row(
-              children: [
-                Text(
-                  _selected!.dateKey,
-                  style: TextStyle(
-                    color: hud.primary,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 12,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    _selected!.isFrozen
-                        ? 'Freeze Mode Active — Protected from decay'
-                        : '${_selected!.completedQuests} / ${_selected!.scheduledQuests} quests completed'
-                            '${_selected!.hasFailureEvent ? ' • Failure recorded' : ''}',
+          Semantics(
+            container: true,
+            liveRegion: true,
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: hud.surfaceElevated,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: hud.borderInteractive),
+              ),
+              child: Row(
+                children: [
+                  Text(
+                    selected.dateKey,
                     style: TextStyle(
-                      color: hud.textSecondary,
+                      color: hud.primary,
+                      fontWeight: FontWeight.w800,
                       fontSize: 12,
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      selected.isFrozen
+                          ? 'Freeze Mode Active — Protected from decay'
+                          : '${selected.completedQuests} / ${selected.scheduledQuests} quests completed'
+                              '${selected.hasFailureEvent ? ' • Failure recorded' : ''}',
+                      style: TextStyle(
+                        color: hud.textSecondary,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
@@ -144,13 +196,17 @@ class _ConsistencyHeatmapState extends State<ConsistencyHeatmap> {
     );
   }
 
-  Widget _buildCell(HeatmapDayCell cell, SystemHudPalette hud) {
-    final isSelected = _selected?.dateKey == cell.dateKey;
+  Widget _buildCell(
+    HeatmapDayCell cell,
+    SystemHudPalette hud, {
+    required bool isSelected,
+    required double size,
+  }) {
     Color fill;
     if (cell.isFuture) {
       fill = hud.canvas.withValues(alpha: 0.35);
     } else if (cell.isFrozen) {
-      fill = hud.frozen.withValues(alpha: 0.65);
+      fill = hud.frozen.withValues(alpha: 0.55);
     } else if (cell.completedQuests == 0) {
       fill = hud.surfaceElevated;
     } else if (cell.intensity < 0.45) {
@@ -165,19 +221,31 @@ class _ConsistencyHeatmapState extends State<ConsistencyHeatmap> {
         ? Colors.white
         : (cell.hasFailureEvent
             ? hud.danger
-            : hud.borderMuted.withValues(alpha: 0.45));
+            : hud.borderMuted.withValues(alpha: 0.55));
 
     return Container(
-      width: 14,
-      height: 14,
+      width: size,
+      height: size,
       decoration: BoxDecoration(
         color: fill,
-        borderRadius: BorderRadius.circular(3),
+        borderRadius: BorderRadius.circular(4),
         border: Border.all(
           color: borderColor,
-          width: (cell.hasFailureEvent || isSelected) ? 1.5 : 0.6,
+          width: (cell.hasFailureEvent || isSelected) ? 1.8 : 0.7,
         ),
       ),
+      child: cell.isFrozen
+          ? Center(
+              child: Container(
+                width: 4,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: hud.canvas,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            )
+          : null,
     );
   }
 }
@@ -187,10 +255,12 @@ class _LegendDot extends StatelessWidget {
     required this.color,
     required this.label,
     this.borderColor,
+    this.showCenterDot = false,
   });
 
   final Color color;
   final Color? borderColor;
+  final bool showCenterDot;
   final String label;
 
   @override
@@ -200,21 +270,33 @@ class _LegendDot extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 10,
-          height: 10,
+          width: 12,
+          height: 12,
           decoration: BoxDecoration(
             color: color,
-            borderRadius: BorderRadius.circular(2),
+            borderRadius: BorderRadius.circular(3),
             border: Border.all(
-              color: borderColor ?? hud.borderMuted,
-              width: borderColor != null ? 1.4 : 0.7,
+              color: borderColor ?? hud.borderInteractive,
+              width: borderColor != null ? 1.6 : 0.8,
             ),
           ),
+          child: showCenterDot
+              ? Center(
+                  child: Container(
+                    width: 3.5,
+                    height: 3.5,
+                    decoration: BoxDecoration(
+                      color: hud.canvas,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                )
+              : null,
         ),
-        const SizedBox(width: 4),
+        const SizedBox(width: 5),
         Text(
           label,
-          style: TextStyle(color: hud.textSecondary, fontSize: 10),
+          style: TextStyle(color: hud.textSecondary, fontSize: 11),
         ),
       ],
     );

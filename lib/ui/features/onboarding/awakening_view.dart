@@ -35,11 +35,17 @@ class _AwakeningViewState extends State<AwakeningView> {
   Future<void> _finishAwakening() async {
     if (_submitting) return;
     setState(() => _submitting = true);
-    await widget.controller.completeAwakening(
-      playerName: _nameController.text,
-      themeMode: _selectedTheme,
-      starterPack: _selectedPack,
-    );
+    try {
+      await widget.controller.completeAwakening(
+        playerName: _nameController.text,
+        themeMode: _selectedTheme,
+        starterPack: _selectedPack,
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _submitting = false);
+      }
+    }
   }
 
   @override
@@ -73,117 +79,138 @@ class _AwakeningViewState extends State<AwakeningView> {
   }
 
   Widget _buildNotificationStep(SystemHudPalette hud) {
-    return Column(
+    return SingleChildScrollView(
       key: const ValueKey('step_0'),
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Text(
-          'A R I S E',
-          style: TextStyle(
-            color: hud.primary,
-            fontSize: 34,
-            fontWeight: FontWeight.w900,
-            letterSpacing: 10,
-            shadows: [
-              Shadow(color: hud.primary.withValues(alpha: 0.6), blurRadius: 18),
-            ],
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'REAL-LIFE PLAYER PROGRESSION SYSTEM',
-          style: TextStyle(
-            color: hud.textSecondary,
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 2.2,
-          ),
-        ),
-        const SizedBox(height: 28),
-        SystemFrame(
-          accentColor: hud.primary,
-          elevated: true,
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Container(
-                    width: 28,
-                    height: 28,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: hud.primary, width: 1.8),
-                      color: hud.primary.withValues(alpha: 0.14),
-                    ),
-                    child: Icon(
-                      Icons.priority_high_rounded,
-                      color: hud.primary,
-                      size: 18,
-                    ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Semantics(
+            header: true,
+            label: 'ARISE',
+            child: ExcludeSemantics(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  'A R I S E',
+                  style: TextStyle(
+                    color: hud.primary,
+                    fontSize: 34,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 10,
+                    shadows: [
+                      Shadow(
+                        color: hud.primary.withValues(alpha: 0.6),
+                        blurRadius: 18,
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 10),
-                  Flexible(
-                    child: Text(
-                      'SYSTEM NOTIFICATION',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'REAL-LIFE PLAYER PROGRESSION SYSTEM',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: hud.textSecondary,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 2.0,
+            ),
+          ),
+          const SizedBox(height: 28),
+          SystemFrame(
+            accentColor: hud.primary,
+            elevated: true,
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: hud.primary, width: 1.8),
+                        color: hud.primary.withValues(alpha: 0.14),
+                      ),
+                      child: Icon(
+                        Icons.priority_high_rounded,
                         color: hud.primary,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 1.8,
+                        size: 18,
                       ),
                     ),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Semantics(
+                        header: true,
+                        child: Text(
+                          'SYSTEM NOTIFICATION',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: hud.primary,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 1.8,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Divider(color: hud.primary.withValues(alpha: 0.35)),
+                const SizedBox(height: 18),
+                Text(
+                  'You have acquired the qualifications to be a Player.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: hud.textPrimary,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    height: 1.4,
                   ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Divider(color: hud.primary.withValues(alpha: 0.35)),
-              const SizedBox(height: 18),
-              Text(
-                'You have acquired the qualifications to be a Player.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: hud.textPrimary,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  height: 1.4,
                 ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'Build fully customizable real-life stats, complete daily quests & dungeon milestones, and stay accountable with a forgiving Rolling Consistency Engine instead of fragile streaks.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: hud.textSecondary,
-                  fontSize: 13.5,
-                  height: 1.5,
+                const SizedBox(height: 12),
+                Text(
+                  'Build fully customizable real-life stats, complete daily quests & dungeon milestones, and stay accountable with a forgiving Rolling Consistency Engine instead of fragile streaks.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: hud.textSecondary,
+                    fontSize: 13.5,
+                    height: 1.5,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 24),
-              Text(
-                'Will you accept?',
-                style: TextStyle(
-                  color: hud.primary,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 1.2,
+                const SizedBox(height: 24),
+                Text(
+                  'Will you accept?',
+                  style: TextStyle(
+                    color: hud.primary,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.2,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  key: const Key('awakening_accept_btn'),
-                  onPressed: () => setState(() => _step = 1),
-                  child: const Text('[ ACCEPT ]'),
+                const SizedBox(height: 20),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    key: const Key('awakening_accept_btn'),
+                    onPressed: () => setState(() => _step = 1),
+                    child: const Text(
+                      '[ ACCEPT ]',
+                      semanticsLabel: 'Accept',
+                    ),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -304,6 +331,7 @@ class _AwakeningViewState extends State<AwakeningView> {
               return SystemFrame(
                 accentColor: selected ? hud.primary : hud.borderMuted,
                 elevated: selected,
+                selected: selected,
                 onTap: () => setState(() => _selectedPack = pack),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -410,19 +438,25 @@ class _ThemeOptionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hud = context.hud;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: selected ? accent.withValues(alpha: 0.14) : hud.surfaceElevated,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: selected ? accent : hud.borderMuted,
-            width: selected ? 1.8 : 1.0,
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$title, $subtitle',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: selected
+                ? hud.canvas.withValues(alpha: 0.7)
+                : hud.surfaceElevated,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: selected ? accent : hud.borderInteractive,
+              width: selected ? 1.8 : 1.0,
+            ),
           ),
-        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -461,6 +495,7 @@ class _ThemeOptionCard extends StatelessWidget {
           ],
         ),
       ),
+    ),
     );
   }
 }

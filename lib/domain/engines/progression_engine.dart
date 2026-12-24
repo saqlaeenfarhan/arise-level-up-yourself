@@ -11,7 +11,7 @@ enum PlayerRank {
   a('A-RANK', 'A', 35, 0xFFFF7A00),
   s('S-RANK', 'S', 55, 0xFFFF2A5F),
   national('NATIONAL', 'NAT', 80, 0xFFE879F9),
-  monarch('MONARCH', 'M', 100, 0xFFA855F7);
+  monarch('MONARCH', 'M', 100, 0xFFC084FC);
 
   const PlayerRank(this.label, this.shortCode, this.minLevel, this.colorHex);
 
@@ -215,7 +215,8 @@ class ProgressionEngine {
     check('title_first_blood', totalCompletedLogs >= 1);
     check(
       'title_iron_consistency',
-      consistencySummary.optimalCount >= 1 &&
+      totalCompletedLogs >= 3 &&
+          consistencySummary.optimalCount >= 1 &&
           consistencySummary.overallScore >= 0.85,
     );
     check('title_penalty_survivor', penaltyRecoveries >= 1);

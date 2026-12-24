@@ -121,7 +121,7 @@ class StarterPacks {
           name: 'Knowledge',
           code: 'INT',
           iconKey: 'book',
-          colorHex: 0xFFA855F7,
+          colorHex: 0xFFC084FC,
           description: 'Reading, studying, and deliberate learning.',
         ),
         StatTemplate(

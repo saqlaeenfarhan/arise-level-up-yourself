@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 enum ConsistencyStatus {
   calibrating,
   optimal,
@@ -106,6 +108,7 @@ class QuestConsistencyReport {
     required this.threshold,
     required this.windowDays,
     required this.graceDays,
+    required this.evaluatedUnits,
     required this.remainingMissBuffer,
     required this.isScheduledToday,
     required this.isCompletedToday,
@@ -125,6 +128,9 @@ class QuestConsistencyReport {
   final int windowDays;
   final int graceDays;
 
+  /// Total evaluated units since quest creation/reset used for calibration ramp-up.
+  final int evaluatedUnits;
+
   /// How many additional scheduled days can be missed before dropping below threshold.
   final int remainingMissBuffer;
   final bool isScheduledToday;
@@ -138,9 +144,11 @@ class QuestConsistencyReport {
   int get thresholdPercent => (threshold * 100).round();
 
   String get bufferSummary {
-    if (isFrozenToday) return 'FREEZE ACTIVE';
+    if (isFrozenToday && status != ConsistencyStatus.failed) {
+      return 'FREEZE ACTIVE';
+    }
     if (status == ConsistencyStatus.calibrating) {
-      final remaining = (graceDays - scheduledCount).clamp(1, graceDays);
+      final remaining = (graceDays - evaluatedUnits).clamp(1, math.max(1, graceDays));
       return 'GRACE: ${remaining}d left';
     }
     if (status == ConsistencyStatus.failed) {

@@ -6,7 +6,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int _schemaVersion = 1;
+  static const int _schemaVersion = 2;
   static const String _dbName = 'arise_system.db';
 
   static Future<AppDatabase> open({
@@ -32,6 +32,19 @@ class AppDatabase {
         },
         onCreate: (db, version) async {
           await _createSchema(db);
+        },
+        onUpgrade: (db, oldVersion, newVersion) async {
+          if (oldVersion < 2) {
+            await db.execute(
+              "ALTER TABLE quest_logs ADD COLUMN stat_xp_awarded_json TEXT NOT NULL DEFAULT '{}'",
+            );
+            await db.execute(
+              'CREATE INDEX IF NOT EXISTS idx_consistency_events_quest ON consistency_events(quest_id)',
+            );
+            await db.execute(
+              'CREATE INDEX IF NOT EXISTS idx_boss_steps_boss ON boss_steps(boss_id)',
+            );
+          }
         },
       ),
     );
@@ -116,15 +129,11 @@ class AppDatabase {
         progress_value INTEGER NOT NULL DEFAULT 0,
         is_completed INTEGER NOT NULL DEFAULT 0,
         xp_awarded INTEGER NOT NULL DEFAULT 0,
+        stat_xp_awarded_json TEXT NOT NULL DEFAULT '{}',
         completed_at TEXT,
         UNIQUE (quest_id, date_key),
         FOREIGN KEY (quest_id) REFERENCES quests(id) ON DELETE CASCADE
       )
-    ''');
-
-    await db.execute('''
-      CREATE INDEX idx_quest_logs_quest_date
-      ON quest_logs(quest_id, date_key)
     ''');
 
     await db.execute('''
@@ -138,6 +147,11 @@ class AppDatabase {
         created_at TEXT NOT NULL,
         FOREIGN KEY (quest_id) REFERENCES quests(id) ON DELETE CASCADE
       )
+    ''');
+
+    await db.execute('''
+      CREATE INDEX idx_consistency_events_quest
+      ON consistency_events(quest_id)
     ''');
 
     await db.execute('''
@@ -173,6 +187,11 @@ class AppDatabase {
         sort_order INTEGER NOT NULL DEFAULT 0,
         FOREIGN KEY (boss_id) REFERENCES boss_goals(id) ON DELETE CASCADE
       )
+    ''');
+
+    await db.execute('''
+      CREATE INDEX idx_boss_steps_boss
+      ON boss_steps(boss_id)
     ''');
 
     await db.execute('''

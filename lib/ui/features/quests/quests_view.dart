@@ -82,15 +82,24 @@ class _QuestsViewState extends State<QuestsView> {
                 child: SizedBox(
                   width: double.infinity,
                   child: SegmentedButton<_QuestTab>(
+                    showSelectedIcon: false,
                     segments: const [
                       ButtonSegment(
                         value: _QuestTab.recurring,
-                        label: Text('DAILY QUESTS'),
+                        label: Text(
+                          'DAILY QUESTS',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                         icon: Icon(Icons.repeat_rounded, size: 17),
                       ),
                       ButtonSegment(
                         value: _QuestTab.dungeons,
-                        label: Text('DUNGEONS'),
+                        label: Text(
+                          'DUNGEONS',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                         icon: Icon(Icons.castle_outlined, size: 17),
                       ),
                     ],
@@ -332,20 +341,21 @@ class _QuestCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         ConsistencyStatusPill(report: report),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            report.bufferSummary,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: isFailed ? hud.danger : hud.textSecondary,
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.7,
-                            ),
+                        Text(
+                          report.bufferSummary,
+                          style: TextStyle(
+                            color: isFailed
+                                ? hud.dangerText
+                                : hud.textSecondary,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.6,
                           ),
                         ),
                       ],
@@ -466,7 +476,7 @@ class _QuestCard extends StatelessWidget {
               child: FilledButton.icon(
                 key: Key('penalty_btn_${quest.id}'),
                 style: FilledButton.styleFrom(
-                  backgroundColor: hud.danger,
+                  backgroundColor: hud.dangerSolid,
                   foregroundColor: Colors.white,
                 ),
                 onPressed: () => PenaltyQuestDialog.show(
@@ -476,7 +486,10 @@ class _QuestCard extends StatelessWidget {
                   report: report,
                 ),
                 icon: const Icon(Icons.warning_amber_rounded, size: 18),
-                label: const Text('[ ACCEPT PENALTY QUEST ]'),
+                label: const Text(
+                  '[ ACCEPT PENALTY QUEST ]',
+                  semanticsLabel: 'Accept Penalty Quest',
+                ),
               ),
             ),
           ],
@@ -523,15 +536,19 @@ class _QuestCard extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  'TODAY: $progressValue / ${quest.targetValue}$unit',
-                  style: TextStyle(
-                    color: isDoneToday ? hud.optimal : hud.textPrimary,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 12.5,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                Expanded(
+                  child: Text(
+                    'TODAY: $progressValue / ${quest.targetValue}$unit',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: isDoneToday ? hud.optimal : hud.textPrimary,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12.5,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
+                const SizedBox(width: 8),
                 Text(
                   '${((progressValue / quest.targetValue) * 100).clamp(0, 100).round()}%',
                   style: TextStyle(
@@ -547,64 +564,79 @@ class _QuestCard extends StatelessWidget {
               value: progressValue / quest.targetValue,
               color: isDoneToday ? hud.optimal : hud.primary,
               height: 6,
+              semanticLabel: '${quest.title} progress today',
             ),
             const SizedBox(height: 8),
             Row(
               children: [
-                OutlinedButton(
-                  onPressed: progressValue > 0
-                      ? () => controller.incrementQuestProgress(quest, -1)
-                      : null,
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    minimumSize: const Size(0, 36),
-                  ),
-                  child: const Text('-1'),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
+                Semantics(
+                  label: 'Decrease ${quest.title} by 1',
                   child: OutlinedButton(
-                    key: Key('counter_inc1_${quest.id}'),
-                    onPressed: () => controller.incrementQuestProgress(quest, 1),
+                    onPressed: progressValue > 0
+                        ? () => controller.incrementQuestProgress(quest, -1)
+                        : null,
                     style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      minimumSize: const Size(0, 36),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 10,
+                      ),
+                      minimumSize: const Size(48, 48),
                     ),
-                    child: const Text('+1'),
+                    child: const Text('-1'),
                   ),
                 ),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: OutlinedButton(
-                    onPressed: () =>
-                        controller.incrementQuestProgress(quest, stepBig),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      minimumSize: const Size(0, 36),
+                  child: Semantics(
+                    label: 'Increase ${quest.title} by 1',
+                    child: OutlinedButton(
+                      key: Key('counter_inc1_${quest.id}'),
+                      onPressed: () =>
+                          controller.incrementQuestProgress(quest, 1),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        minimumSize: const Size(48, 48),
+                      ),
+                      child: const Text('+1'),
                     ),
-                    child: Text('+$stepBig'),
                   ),
                 ),
                 const SizedBox(width: 6),
-                FilledButton(
-                  key: Key('counter_complete_${quest.id}'),
-                  onPressed: () => controller.updateQuestProgress(
-                    quest,
-                    isDoneToday ? 0 : quest.targetValue,
-                  ),
-                  style: FilledButton.styleFrom(
-                    backgroundColor:
-                        isDoneToday ? hud.optimal : hud.primary,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
+                Expanded(
+                  child: Semantics(
+                    label: 'Increase ${quest.title} by $stepBig',
+                    child: OutlinedButton(
+                      onPressed: () =>
+                          controller.incrementQuestProgress(quest, stepBig),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        minimumSize: const Size(48, 48),
+                      ),
+                      child: Text('+$stepBig'),
                     ),
-                    minimumSize: const Size(0, 36),
                   ),
-                  child: Text(isDoneToday ? 'DONE' : 'MAX'),
+                ),
+                const SizedBox(width: 6),
+                Semantics(
+                  label: isDoneToday
+                      ? 'Reset ${quest.title} progress'
+                      : 'Complete ${quest.title} target',
+                  child: FilledButton(
+                    key: Key('counter_complete_${quest.id}'),
+                    onPressed: () => controller.updateQuestProgress(
+                      quest,
+                      isDoneToday ? 0 : quest.targetValue,
+                    ),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: isDoneToday ? hud.optimal : hud.primary,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      minimumSize: const Size(48, 48),
+                    ),
+                    child: Text(isDoneToday ? 'DONE' : 'MAX'),
+                  ),
                 ),
               ],
             ),
@@ -680,31 +712,30 @@ class _BossGoalCard extends StatelessWidget {
             children: [
               RankEmblemBadge(
                 label: boss.isCompleted ? 'CLEARED' : boss.rank.label,
-                color: boss.isCompleted ? hud.optimal : rankColor,
+                color: boss.isCompleted
+                    ? hud.optimal
+                    : (boss.rank == BossRank.s ? hud.dangerText : rankColor),
                 compact: true,
               ),
-              const SizedBox(width: 8),
-              if (boss.deadlineAt != null)
-                Text(
-                  'DUE ${SystemDateUtils.toDateKey(boss.deadlineAt!)}',
-                  style: TextStyle(
-                    color: hud.textSecondary,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
               const Spacer(),
-              Text(
-                '+${boss.totalXp} XP',
-                style: TextStyle(
-                  color: hud.primary,
-                  fontWeight: FontWeight.w900,
-                  fontSize: 12.5,
+              Flexible(
+                child: Text(
+                  '+${boss.totalXp} XP',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: hud.primary,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 12.5,
+                  ),
                 ),
               ),
               IconButton(
-                icon: Icon(Icons.edit_outlined, size: 18, color: hud.textSecondary),
-                visualDensity: VisualDensity.compact,
+                tooltip: 'Edit dungeon goal',
+                icon: Icon(
+                  Icons.edit_outlined,
+                  size: 19,
+                  color: hud.textSecondary,
+                ),
                 onPressed: () => BossEditorSheet.show(
                   context,
                   controller: controller,
@@ -713,6 +744,17 @@ class _BossGoalCard extends StatelessWidget {
               ),
             ],
           ),
+          if (boss.deadlineAt != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              'DUE ${SystemDateUtils.toDateKey(boss.deadlineAt!)}',
+              style: TextStyle(
+                color: hud.textSecondary,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
           const SizedBox(height: 6),
           Text(
             boss.title,
@@ -738,37 +780,49 @@ class _BossGoalCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             ...boss.steps.map(
-              (step) => InkWell(
-                onTap: boss.isCompleted
-                    ? null
-                    : () => controller.toggleBossStep(boss, step.id),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    children: [
-                      Icon(
-                        step.isCompleted
-                            ? Icons.check_box_rounded
-                            : Icons.check_box_outline_blank_rounded,
-                        size: 19,
-                        color: step.isCompleted ? hud.optimal : hud.textSecondary,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          step.title,
-                          style: TextStyle(
-                            color: step.isCompleted
-                                ? hud.textSecondary
-                                : hud.textPrimary,
-                            fontSize: 13,
-                            decoration: step.isCompleted
-                                ? TextDecoration.lineThrough
-                                : null,
+              (step) => Semantics(
+                checked: step.isCompleted,
+                label: step.title,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: boss.isCompleted
+                      ? null
+                      : () => controller.toggleBossStep(boss, step.id),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          ExcludeSemantics(
+                            child: Icon(
+                              step.isCompleted
+                                  ? Icons.check_box_rounded
+                                  : Icons.check_box_outline_blank_rounded,
+                              size: 20,
+                              color: step.isCompleted
+                                  ? hud.optimal
+                                  : hud.textSecondary,
+                            ),
                           ),
-                        ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              step.title,
+                              style: TextStyle(
+                                color: step.isCompleted
+                                    ? hud.textSecondary
+                                    : hud.textPrimary,
+                                fontSize: 13.5,
+                                decoration: step.isCompleted
+                                    ? TextDecoration.lineThrough
+                                    : null,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),

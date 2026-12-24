@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../domain/models/date_utils.dart';
 import '../../../domain/models/quest.dart';
@@ -24,6 +25,7 @@ class QuestEditorSheet extends StatefulWidget {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (_) => QuestEditorSheet(
         controller: controller,
         existingQuest: existingQuest,
@@ -53,6 +55,8 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
   late int _penaltyXp;
   int? _reminderMinutes;
   late Map<String, int> _selectedStatXp;
+  String? _scheduleError;
+  bool _submitting = false;
 
   @override
   void initState() {
@@ -70,18 +74,22 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
     _penaltyController = TextEditingController(text: q?.penaltyTitle ?? '');
     _scheduleType = q?.scheduleType ?? QuestScheduleType.daily;
     _weekdaysMask = q?.weekdaysMask ?? SystemDateUtils.allWeekdaysMask;
-    _weeklyTarget = q?.weeklyTarget ?? 5;
-    _windowDays = q?.windowDays ?? profile.defaultWindowDays;
-    _minThreshold = q?.minThreshold ?? profile.defaultThreshold;
-    _graceDays = q?.graceDays ?? profile.defaultGraceDays;
-    _penaltyXp = q?.penaltyXp ?? 30;
+    _weeklyTarget = (q?.weeklyTarget ?? 5).clamp(1, 7);
+    _windowDays = (q?.windowDays ?? profile.defaultWindowDays).clamp(7, 60);
+    _minThreshold =
+        (q?.minThreshold ?? profile.defaultThreshold).clamp(0.40, 0.95);
+    _graceDays = (q?.graceDays ?? profile.defaultGraceDays).clamp(0, 10);
+    _penaltyXp = (q?.penaltyXp ?? 30).clamp(0, 500);
     _reminderMinutes = q?.reminderMinutes;
 
     _selectedStatXp = {
       if (q != null)
         for (final r in q.statRewards) r.statId: r.xpAmount,
     };
-    if (_selectedStatXp.isEmpty && widget.controller.activeStats.isNotEmpty) {
+    // Only auto-attach default stat when creating a brand-new quest.
+    if (q == null &&
+        _selectedStatXp.isEmpty &&
+        widget.controller.activeStats.isNotEmpty) {
       _selectedStatXp[widget.controller.activeStats.first.id] = 30;
     }
   }
@@ -104,57 +112,62 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
           )
         : const TimeOfDay(hour: 19, minute: 0);
     final picked = await showTimePicker(context: context, initialTime: initial);
-    if (picked != null) {
-      setState(() => _reminderMinutes = picked.hour * 60 + picked.minute);
-    }
+    if (!mounted || picked == null) return;
+    setState(() => _reminderMinutes = picked.hour * 60 + picked.minute);
   }
 
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (_submitting) return;
+    final formValid = _formKey.currentState!.validate();
     if (_scheduleType == QuestScheduleType.weekdays && _weekdaysMask == 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Select at least one weekday.')),
-      );
+      setState(() => _scheduleError = 'Select at least one weekday.');
       return;
     }
+    setState(() => _scheduleError = null);
+    if (!formValid) return;
 
-    final parsedTarget = _trackingType == QuestTrackingType.check
-        ? 1
-        : (int.tryParse(_targetController.text.trim()) ?? 1).clamp(1, 100000);
-    final unit = _trackingType == QuestTrackingType.timer
-        ? 'min'
-        : _unitController.text.trim();
+    setState(() => _submitting = true);
+    try {
+      final parsedTarget = _trackingType == QuestTrackingType.check
+          ? 1
+          : (int.tryParse(_targetController.text.trim()) ?? 1).clamp(1, 100000);
+      final unit = _trackingType == QuestTrackingType.timer
+          ? 'min'
+          : _unitController.text.trim();
 
-    final rewards = _selectedStatXp.entries
-        .where((e) => e.value > 0)
-        .map((e) => QuestStatReward(statId: e.key, xpAmount: e.value))
-        .toList();
+      final rewards = _selectedStatXp.entries
+          .where((e) => e.value > 0)
+          .map((e) => QuestStatReward(statId: e.key, xpAmount: e.value))
+          .toList();
 
-    await widget.controller.saveQuest(
-      existingId: widget.existingQuest?.id,
-      title: _titleController.text,
-      description: _descController.text,
-      trackingType: _trackingType,
-      targetValue: parsedTarget,
-      unitLabel: unit,
-      scheduleType: _scheduleType,
-      weekdaysMask: _weekdaysMask,
-      weeklyTarget: _weeklyTarget,
-      windowDays: _windowDays,
-      minThreshold: _minThreshold,
-      graceDays: _graceDays,
-      penaltyTitle: _penaltyController.text,
-      penaltyXp: _penaltyXp,
-      statRewards: rewards,
-      reminderMinutes: _reminderMinutes,
-    );
+      await widget.controller.saveQuest(
+        existingId: widget.existingQuest?.id,
+        title: _titleController.text,
+        description: _descController.text,
+        trackingType: _trackingType,
+        targetValue: parsedTarget,
+        unitLabel: unit,
+        scheduleType: _scheduleType,
+        weekdaysMask: _weekdaysMask,
+        weeklyTarget: _weeklyTarget,
+        windowDays: _windowDays,
+        minThreshold: _minThreshold,
+        graceDays: _graceDays,
+        penaltyTitle: _penaltyController.text,
+        penaltyXp: _penaltyXp,
+        statRewards: rewards,
+        reminderMinutes: _reminderMinutes,
+      );
 
-    if (mounted) Navigator.of(context).pop();
+      if (mounted) Navigator.of(context).pop();
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
   }
 
   Future<void> _delete() async {
     final q = widget.existingQuest;
-    if (q == null) return;
+    if (q == null || _submitting) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -168,7 +181,10 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
             child: const Text('CANCEL'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: context.hud.danger),
+            style: FilledButton.styleFrom(
+              backgroundColor: ctx.hud.dangerSolid,
+              foregroundColor: Colors.white,
+            ),
             onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text('DELETE'),
           ),
@@ -176,8 +192,13 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
       ),
     );
     if (confirmed == true) {
-      await widget.controller.deleteQuest(q.id);
-      if (mounted) Navigator.of(context).pop();
+      setState(() => _submitting = true);
+      try {
+        await widget.controller.deleteQuest(q.id);
+        if (mounted) Navigator.of(context).pop();
+      } finally {
+        if (mounted) setState(() => _submitting = false);
+      }
     }
   }
 
@@ -206,8 +227,10 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
                       : 'Edit Quest',
                   trailing: widget.existingQuest != null
                       ? IconButton(
-                          icon: Icon(Icons.delete_outline, color: hud.danger),
-                          onPressed: _delete,
+                          tooltip: 'Delete quest',
+                          icon:
+                              Icon(Icons.delete_outline, color: hud.dangerText),
+                          onPressed: _submitting ? null : _delete,
                         )
                       : null,
                 ),
@@ -216,6 +239,7 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
                   key: const Key('quest_title_input'),
                   controller: _titleController,
                   textCapitalization: TextCapitalization.sentences,
+                  textInputAction: TextInputAction.next,
                   decoration: const InputDecoration(
                     labelText: 'Quest Name',
                     hintText: 'e.g., 100 Push-Ups, 60m Coding, Read 20 Pages',
@@ -226,29 +250,31 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
                 const SizedBox(height: 10),
                 TextFormField(
                   controller: _descController,
+                  textInputAction: TextInputAction.next,
                   decoration: const InputDecoration(
                     labelText: 'Notes / Details (optional)',
                   ),
                 ),
 
                 const SizedBox(height: 18),
-                _SubLabel('TRACKING MODE'),
+                const _SubLabel('TRACKING MODE'),
                 const SizedBox(height: 8),
                 SegmentedButton<QuestTrackingType>(
+                  showSelectedIcon: false,
                   segments: const [
                     ButtonSegment(
                       value: QuestTrackingType.check,
-                      label: Text('Check'),
+                      label: Text('Check', maxLines: 1, overflow: TextOverflow.ellipsis),
                       icon: Icon(Icons.check_circle_outline, size: 16),
                     ),
                     ButtonSegment(
                       value: QuestTrackingType.counter,
-                      label: Text('Counter'),
+                      label: Text('Count', maxLines: 1, overflow: TextOverflow.ellipsis),
                       icon: Icon(Icons.pin_outlined, size: 16),
                     ),
                     ButtonSegment(
                       value: QuestTrackingType.timer,
-                      label: Text('Timer'),
+                      label: Text('Timer', maxLines: 1, overflow: TextOverflow.ellipsis),
                       icon: Icon(Icons.timer_outlined, size: 16),
                     ),
                   ],
@@ -280,6 +306,9 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
                         child: TextFormField(
                           controller: _targetController,
                           keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
                           decoration: InputDecoration(
                             labelText: _trackingType == QuestTrackingType.timer
                                 ? 'Target Minutes'
@@ -309,26 +338,29 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
                 ],
 
                 const SizedBox(height: 18),
-                _SubLabel('SCHEDULE'),
+                const _SubLabel('SCHEDULE'),
                 const SizedBox(height: 8),
                 SegmentedButton<QuestScheduleType>(
+                  showSelectedIcon: false,
                   segments: const [
                     ButtonSegment(
                       value: QuestScheduleType.daily,
-                      label: Text('Daily'),
+                      label: Text('Daily', maxLines: 1, overflow: TextOverflow.ellipsis),
                     ),
                     ButtonSegment(
                       value: QuestScheduleType.weekdays,
-                      label: Text('Weekdays'),
+                      label: Text('Days', maxLines: 1, overflow: TextOverflow.ellipsis),
                     ),
                     ButtonSegment(
                       value: QuestScheduleType.weeklyTarget,
-                      label: Text('X / Week'),
+                      label: Text('X/Wk', maxLines: 1, overflow: TextOverflow.ellipsis),
                     ),
                   ],
                   selected: {_scheduleType},
-                  onSelectionChanged: (set) =>
-                      setState(() => _scheduleType = set.first),
+                  onSelectionChanged: (set) => setState(() {
+                    _scheduleType = set.first;
+                    _scheduleError = null;
+                  }),
                 ),
                 if (_scheduleType == QuestScheduleType.weekdays) ...[
                   const SizedBox(height: 10),
@@ -349,21 +381,37 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
                             } else {
                               _weekdaysMask &= ~bit;
                             }
+                            if (_weekdaysMask != 0) _scheduleError = null;
                           });
                         },
                       );
                     }),
                   ),
+                  if (_scheduleError != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      _scheduleError!,
+                      style: TextStyle(
+                        color: hud.dangerText,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
                 ],
                 if (_scheduleType == QuestScheduleType.weeklyTarget) ...[
                   const SizedBox(height: 8),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        'Target Completions / Week',
-                        style: TextStyle(color: hud.textSecondary, fontSize: 13),
+                      Flexible(
+                        child: Text(
+                          'Target Completions / Week',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: hud.textSecondary, fontSize: 13),
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       Text(
                         '$_weeklyTarget days / week',
                         style: TextStyle(
@@ -373,17 +421,23 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
                       ),
                     ],
                   ),
-                  Slider(
-                    value: _weeklyTarget.toDouble(),
-                    min: 1,
-                    max: 7,
-                    divisions: 6,
-                    onChanged: (v) => setState(() => _weeklyTarget = v.round()),
+                  Semantics(
+                    label: 'Target completions per week',
+                    child: Slider(
+                      value: _weeklyTarget.toDouble(),
+                      min: 1,
+                      max: 7,
+                      divisions: 6,
+                      label: '$_weeklyTarget days/week',
+                      semanticFormatterCallback: (v) =>
+                          '${v.round()} days per week',
+                      onChanged: (v) => setState(() => _weeklyTarget = v.round()),
+                    ),
                   ),
                 ],
 
                 const SizedBox(height: 18),
-                _SubLabel('LINKED STATS & DIRECT XP (MULTI-STAT SUPPORTED)'),
+                const _SubLabel('LINKED STATS & DIRECT XP (MULTI-STAT SUPPORTED)'),
                 const SizedBox(height: 8),
                 if (stats.isEmpty)
                   Text(
@@ -395,64 +449,81 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
                     final selected = _selectedStatXp.containsKey(stat.id);
                     final xp = _selectedStatXp[stat.id] ?? 30;
                     final color = Color(stat.colorHex);
+                    void toggleStat() {
+                      setState(() {
+                        if (selected) {
+                          _selectedStatXp.remove(stat.id);
+                        } else {
+                          _selectedStatXp[stat.id] = 30;
+                        }
+                      });
+                    }
+
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 8,
+                          horizontal: 6,
+                          vertical: 4,
                         ),
                         decoration: BoxDecoration(
                           color: selected
-                              ? color.withValues(alpha: 0.12)
+                              ? hud.canvas.withValues(alpha: 0.65)
                               : hud.surfaceElevated,
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(
-                            color: selected ? color : hud.borderMuted,
+                            color: selected ? color : hud.borderInteractive,
                           ),
                         ),
                         child: Row(
                           children: [
-                            Checkbox(
-                              value: selected,
-                              activeColor: color,
-                              onChanged: (val) {
-                                setState(() {
-                                  if (val == true) {
-                                    _selectedStatXp[stat.id] = 30;
-                                  } else {
-                                    _selectedStatXp.remove(stat.id);
-                                  }
-                                });
-                              },
-                            ),
-                            Icon(
-                              StatVisualCatalog.iconFor(stat.iconKey),
-                              color: color,
-                              size: 18,
-                            ),
-                            const SizedBox(width: 8),
                             Expanded(
-                              child: Text(
-                                '${stat.name} (${stat.code})',
-                                style: TextStyle(
-                                  color: hud.textPrimary,
-                                  fontWeight: FontWeight.w700,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: toggleStat,
+                                child: Row(
+                                  children: [
+                                    Checkbox(
+                                      value: selected,
+                                      activeColor: color,
+                                      onChanged: (_) => toggleStat(),
+                                    ),
+                                    Icon(
+                                      StatVisualCatalog.iconFor(stat.iconKey),
+                                      color: color,
+                                      size: 18,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        '${stat.name} (${stat.code})',
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: hud.textPrimary,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
                             if (selected) ...[
                               IconButton(
-                                icon: const Icon(Icons.remove_circle_outline,
-                                    size: 18),
-                                visualDensity: VisualDensity.compact,
+                                tooltip: 'Decrease ${stat.name} XP by 5',
+                                icon: const Icon(
+                                  Icons.remove_circle_outline,
+                                  size: 20,
+                                ),
                                 onPressed: xp > 5
                                     ? () => setState(
-                                        () => _selectedStatXp[stat.id] = xp - 5)
+                                          () => _selectedStatXp[stat.id] =
+                                              xp - 5,
+                                        )
                                     : null,
                               ),
                               Text(
-                                '+$xp XP',
+                                '+$xp',
                                 style: TextStyle(
                                   color: color,
                                   fontWeight: FontWeight.w900,
@@ -460,9 +531,11 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
                                 ),
                               ),
                               IconButton(
-                                icon:
-                                    const Icon(Icons.add_circle_outline, size: 18),
-                                visualDensity: VisualDensity.compact,
+                                tooltip: 'Increase ${stat.name} XP by 5',
+                                icon: const Icon(
+                                  Icons.add_circle_outline,
+                                  size: 20,
+                                ),
                                 onPressed: () => setState(
                                   () => _selectedStatXp[stat.id] = xp + 5,
                                 ),
@@ -475,7 +548,7 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
                   }),
 
                 const SizedBox(height: 18),
-                _SubLabel('ROLLING CONSISTENCY RULES'),
+                const _SubLabel('ROLLING CONSISTENCY RULES'),
                 const SizedBox(height: 6),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -497,12 +570,17 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
                     ),
                   ],
                 ),
-                Slider(
-                  value: _windowDays.toDouble(),
-                  min: 7,
-                  max: 60,
-                  divisions: 53,
-                  onChanged: (v) => setState(() => _windowDays = v.round()),
+                Semantics(
+                  label: 'Rolling window days',
+                  child: Slider(
+                    value: _windowDays.toDouble(),
+                    min: 7,
+                    max: 60,
+                    divisions: 53,
+                    label: '$_windowDays days',
+                    semanticFormatterCallback: (v) => '${v.round()} days',
+                    onChanged: (v) => setState(() => _windowDays = v.round()),
+                  ),
                 ),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -518,18 +596,23 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
                     Text(
                       '${(_minThreshold * 100).round()}%',
                       style: TextStyle(
-                        color: hud.danger,
+                        color: hud.dangerText,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
                   ],
                 ),
-                Slider(
-                  value: _minThreshold,
-                  min: 0.40,
-                  max: 0.95,
-                  divisions: 11,
-                  onChanged: (v) => setState(() => _minThreshold = v),
+                Semantics(
+                  label: 'Failure threshold percentage',
+                  child: Slider(
+                    value: _minThreshold,
+                    min: 0.40,
+                    max: 0.95,
+                    divisions: 11,
+                    label: '${(_minThreshold * 100).round()}%',
+                    semanticFormatterCallback: (v) => '${(v * 100).round()}%',
+                    onChanged: (v) => setState(() => _minThreshold = v),
+                  ),
                 ),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -551,19 +634,25 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
                     ),
                   ],
                 ),
-                Slider(
-                  value: _graceDays.toDouble(),
-                  min: 0,
-                  max: 10,
-                  divisions: 10,
-                  onChanged: (v) => setState(() => _graceDays = v.round()),
+                Semantics(
+                  label: 'Ramp-up grace days',
+                  child: Slider(
+                    value: _graceDays.toDouble(),
+                    min: 0,
+                    max: 10,
+                    divisions: 10,
+                    label: '$_graceDays days',
+                    semanticFormatterCallback: (v) => '${v.round()} days',
+                    onChanged: (v) => setState(() => _graceDays = v.round()),
+                  ),
                 ),
 
                 const SizedBox(height: 14),
-                _SubLabel('PENALTY / RECOVERY QUEST (OPTIONAL)'),
+                const _SubLabel('PENALTY / RECOVERY QUEST (OPTIONAL)'),
                 const SizedBox(height: 8),
                 TextFormField(
                   controller: _penaltyController,
+                  textInputAction: TextInputAction.done,
                   decoration: const InputDecoration(
                     labelText: 'Custom Penalty Challenge',
                     hintText:
@@ -585,6 +674,7 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
                   ),
                   trailing: _reminderMinutes != null
                       ? IconButton(
+                          tooltip: 'Clear quest reminder',
                           icon: const Icon(Icons.close),
                           onPressed: () =>
                               setState(() => _reminderMinutes = null),
@@ -600,7 +690,7 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
                   width: double.infinity,
                   child: FilledButton(
                     key: const Key('save_quest_btn'),
-                    onPressed: _save,
+                    onPressed: _submitting ? null : _save,
                     child: Text(
                       widget.existingQuest == null
                           ? 'DEPLOY QUEST'

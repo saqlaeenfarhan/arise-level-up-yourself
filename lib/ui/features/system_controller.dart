@@ -1,4 +1,6 @@
 import 'dart:collection';
+import 'dart:math' as math;
+import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
@@ -49,6 +51,11 @@ class SystemController extends ChangeNotifier {
   final BackupService _backupService;
   final DateTime Function() _clock;
   final Uuid _uuid = const Uuid();
+
+  final Set<String> _inFlightQuestIds = {};
+  final Set<String> _inFlightPenaltyQuestIds = {};
+  final Set<String> _inFlightBossIds = {};
+  bool _disposed = false;
 
   bool _isInitialized = false;
   bool get isInitialized => _isInitialized;
@@ -131,14 +138,22 @@ class SystemController extends ChangeNotifier {
   final Queue<SystemPopupEvent> _popupQueue = Queue<SystemPopupEvent>();
   bool get hasPendingPopup => _popupQueue.isNotEmpty;
 
+  SystemPopupEvent? peekNextPopup() =>
+      _popupQueue.isEmpty ? null : _popupQueue.first;
+
   SystemPopupEvent? dequeuePopup() {
     if (_popupQueue.isEmpty) return null;
-    final next = _popupQueue.removeFirst();
-    return next;
+    return _popupQueue.removeFirst();
   }
 
   void _enqueuePopup(SystemPopupEvent event) {
     _popupQueue.add(event);
+  }
+
+  void _safeNotify() {
+    if (!_disposed) {
+      notifyListeners();
+    }
   }
 
   CustomStat? statById(String id) {
@@ -155,9 +170,24 @@ class SystemController extends ChangeNotifier {
 
   Future<void> initialize() async {
     await _notificationService.initialize();
-    await _reloadState(checkFailures: true, checkTitles: false);
+    await _reloadState(
+      checkFailures: true,
+      checkTitles: true,
+      syncNotifications: true,
+    );
     _isInitialized = true;
-    notifyListeners();
+    _safeNotify();
+  }
+
+  /// Refreshes derived consistency reports when the app resumes or crosses midnight.
+  Future<void> refreshForCurrentDate() async {
+    if (!_isInitialized) return;
+    await _reloadState(
+      checkFailures: true,
+      checkTitles: true,
+      syncNotifications: false,
+    );
+    _safeNotify();
   }
 
   Future<void> _reloadState({
@@ -188,8 +218,12 @@ class SystemController extends ChangeNotifier {
       await _checkAndUnlockTitles();
     }
 
-    if (syncNotifications && _profile.onboardingCompleted) {
-      await _syncNotifications();
+    if (syncNotifications) {
+      if (_profile.onboardingCompleted) {
+        await _syncNotifications();
+      } else {
+        await _notificationService.cancelAll();
+      }
     }
   }
 
@@ -242,13 +276,16 @@ class SystemController extends ChangeNotifier {
     for (final quest in activeQuests) {
       final report = _questReports[quest.id];
       if (report == null || report.status != ConsistencyStatus.failed) continue;
-      final alreadyRecorded = _events.any(
-        (e) =>
-            e.questId == quest.id &&
-            e.eventType == ConsistencyEventType.failed &&
-            e.dateKey == keyToday,
-      );
-      if (!alreadyRecorded) {
+
+      // Avoid spamming duplicate failure alerts every day while the player is
+      // naturally recovering from an already-recorded unresolved failure.
+      final latestEventForQuest =
+          _events.where((e) => e.questId == quest.id).firstOrNull;
+      final alreadyInUnresolvedFailure = latestEventForQuest != null &&
+          latestEventForQuest.eventType == ConsistencyEventType.failed &&
+          latestEventForQuest.dateKey.compareTo(report.windowStartKey) >= 0;
+
+      if (!alreadyInUnresolvedFailure) {
         final event = ConsistencyEvent(
           id: _uuid.v4(),
           questId: quest.id,
@@ -343,11 +380,12 @@ class SystemController extends ChangeNotifier {
     final cleanName = playerName.trim().isEmpty ? 'Player' : playerName.trim();
 
     final statIdByKey = <String, String>{};
+    final initialStats = <CustomStat>[];
     for (var i = 0; i < starterPack.stats.length; i++) {
       final tpl = starterPack.stats[i];
       final id = _uuid.v4();
       statIdByKey[tpl.key] = id;
-      await _repository.upsertStat(
+      initialStats.add(
         CustomStat(
           id: id,
           name: tpl.name,
@@ -363,6 +401,7 @@ class SystemController extends ChangeNotifier {
       );
     }
 
+    final initialQuests = <Quest>[];
     for (var i = 0; i < starterPack.quests.length; i++) {
       final tpl = starterPack.quests[i];
       final rewards = tpl.statXpByKey.entries
@@ -374,7 +413,7 @@ class SystemController extends ChangeNotifier {
             ),
           )
           .toList();
-      await _repository.upsertQuest(
+      initialQuests.add(
         Quest(
           id: _uuid.v4(),
           title: tpl.title,
@@ -398,6 +437,7 @@ class SystemController extends ChangeNotifier {
       );
     }
 
+    final initialBosses = <BossGoal>[];
     for (final tpl in starterPack.bosses) {
       final bossId = _uuid.v4();
       final rewards = tpl.statXpByKey.entries
@@ -419,7 +459,7 @@ class SystemController extends ChangeNotifier {
           sortOrder: idx,
         ),
       );
-      await _repository.upsertBossGoal(
+      initialBosses.add(
         BossGoal(
           id: bossId,
           title: tpl.title,
@@ -433,8 +473,17 @@ class SystemController extends ChangeNotifier {
       );
     }
 
-    await _repository.upsertTitle(
-      SystemTitle(
+    await _repository.completeAwakeningAtomic(
+      profile: _profile.copyWith(
+        playerName: cleanName,
+        themeMode: themeMode,
+        activeTitle: 'The Awakened',
+        onboardingCompleted: true,
+      ),
+      stats: initialStats,
+      quests: initialQuests,
+      bosses: initialBosses,
+      initialTitle: SystemTitle(
         id: 'title_awakened',
         title: 'The Awakened',
         description: 'Accepted the System and began tracking real-life stats.',
@@ -443,19 +492,10 @@ class SystemController extends ChangeNotifier {
       ),
     );
 
-    await _repository.saveProfile(
-      _profile.copyWith(
-        playerName: cleanName,
-        themeMode: themeMode,
-        activeTitle: 'The Awakened',
-        onboardingCompleted: true,
-      ),
-    );
-
     await _reloadState(syncNotifications: true);
     await _soundService.play(SystemSoundCue.levelUp);
     await _hapticService.medium();
-    notifyListeners();
+    _safeNotify();
   }
 
   // ---------------------------------------------------------------------------
@@ -470,14 +510,15 @@ class SystemController extends ChangeNotifier {
     required int colorHex,
     String description = '',
   }) async {
+    final trimmedName = name.trim().isEmpty ? 'Stat' : name.trim();
     final existing = existingId != null ? statById(existingId) : null;
-    final cleanCode = code.trim().isEmpty
-        ? name.trim().substring(0, name.trim().length.clamp(1, 3)).toUpperCase()
-        : code.trim().toUpperCase();
+    final cleanCode = code.trim().isNotEmpty
+        ? code.trim().toUpperCase()
+        : trimmedName.substring(0, math.min(3, trimmedName.length)).toUpperCase();
 
     final stat = existing != null
         ? existing.copyWith(
-            name: name.trim(),
+            name: trimmedName,
             code: cleanCode,
             iconKey: iconKey,
             colorHex: colorHex,
@@ -485,7 +526,7 @@ class SystemController extends ChangeNotifier {
           )
         : CustomStat(
             id: _uuid.v4(),
-            name: name.trim(),
+            name: trimmedName,
             code: cleanCode,
             iconKey: iconKey,
             colorHex: colorHex,
@@ -499,14 +540,14 @@ class SystemController extends ChangeNotifier {
     await _repository.upsertStat(stat);
     await _reloadState();
     await _hapticService.light();
-    notifyListeners();
+    _safeNotify();
     return stat;
   }
 
   Future<void> deleteStat(String statId) async {
     await _repository.deleteStat(statId);
     await _reloadState();
-    notifyListeners();
+    _safeNotify();
   }
 
   // ---------------------------------------------------------------------------
@@ -534,20 +575,25 @@ class SystemController extends ChangeNotifier {
     final existing = existingId == null
         ? null
         : _quests.where((q) => q.id == existingId).firstOrNull;
+    final safeMask = (weekdaysMask & 0x7F) == 0
+        ? SystemDateUtils.allWeekdaysMask
+        : (weekdaysMask & 0x7F);
+    final safeTarget =
+        trackingType == QuestTrackingType.check ? 1 : targetValue.clamp(1, 100000);
 
     final quest = existing != null
         ? existing.copyWith(
             title: title.trim(),
             description: description.trim(),
             trackingType: trackingType,
-            targetValue: targetValue.clamp(1, 100000),
+            targetValue: safeTarget,
             unitLabel: unitLabel.trim(),
             scheduleType: scheduleType,
-            weekdaysMask: weekdaysMask,
+            weekdaysMask: safeMask,
             weeklyTarget: weeklyTarget.clamp(1, 7),
-            windowDays: windowDays.clamp(3, 90),
+            windowDays: windowDays.clamp(7, 60),
             minThreshold: minThreshold.clamp(0.40, 0.95),
-            graceDays: graceDays.clamp(0, 14),
+            graceDays: graceDays.clamp(0, 10),
             penaltyTitle: penaltyTitle.trim(),
             penaltyXp: penaltyXp.clamp(0, 500),
             statRewards: statRewards,
@@ -559,14 +605,14 @@ class SystemController extends ChangeNotifier {
             title: title.trim(),
             description: description.trim(),
             trackingType: trackingType,
-            targetValue: targetValue.clamp(1, 100000),
+            targetValue: safeTarget,
             unitLabel: unitLabel.trim(),
             scheduleType: scheduleType,
-            weekdaysMask: weekdaysMask,
+            weekdaysMask: safeMask,
             weeklyTarget: weeklyTarget.clamp(1, 7),
-            windowDays: windowDays.clamp(3, 90),
+            windowDays: windowDays.clamp(7, 60),
             minThreshold: minThreshold.clamp(0.40, 0.95),
-            graceDays: graceDays.clamp(0, 14),
+            graceDays: graceDays.clamp(0, 10),
             penaltyTitle: penaltyTitle.trim(),
             penaltyXp: penaltyXp.clamp(0, 500),
             statRewards: statRewards,
@@ -577,16 +623,31 @@ class SystemController extends ChangeNotifier {
           );
 
     await _repository.upsertQuest(quest);
-    await _reloadState(syncNotifications: true);
+    await _reloadState(checkFailures: true, syncNotifications: true);
+
+    // Reconcile today's log if targetValue or trackingType changed on an existing quest.
+    if (existing != null &&
+        (existing.targetValue != quest.targetValue ||
+            existing.trackingType != quest.trackingType)) {
+      final todayLog = todayLogForQuest(quest.id);
+      if (todayLog != null) {
+        final normalizedProgress = quest.trackingType == QuestTrackingType.check
+            ? (todayLog.isCompleted ? 1 : 0)
+            : todayLog.progressValue;
+        await updateQuestProgress(quest, normalizedProgress);
+        return quest;
+      }
+    }
+
     await _hapticService.light();
-    notifyListeners();
+    _safeNotify();
     return quest;
   }
 
   Future<void> deleteQuest(String questId) async {
     await _repository.deleteQuest(questId);
     await _reloadState(syncNotifications: true);
-    notifyListeners();
+    _safeNotify();
   }
 
   Future<void> toggleCheckQuest(Quest quest) async {
@@ -603,70 +664,95 @@ class SystemController extends ChangeNotifier {
   }
 
   Future<void> updateQuestProgress(Quest quest, int newProgress) async {
-    final prevLevel = playerLevel.level;
-    final prevRank = playerRank;
-    final clamped = newProgress.clamp(0, 999999);
-    final existing = todayLogForQuest(quest.id);
-    final wasCompleted = existing?.isCompleted ?? false;
-    final isNowCompleted = clamped >= quest.targetValue;
+    if (!_inFlightQuestIds.add(quest.id)) return;
+    try {
+      final freshQuest =
+          _quests.where((q) => q.id == quest.id).firstOrNull ?? quest;
+      final prevLevel = playerLevel.level;
+      final prevRank = playerRank;
+      final clamped = newProgress.clamp(0, 999999);
+      final existing = todayLogForQuest(freshQuest.id);
+      final wasCompleted = existing?.isCompleted ?? false;
+      final isNowCompleted = clamped >= freshQuest.targetValue;
 
-    final report = _questReports[quest.id];
-    final multiplier = _progressionEngine.consistencyXpMultiplier(report);
+      final report = _questReports[freshQuest.id];
+      final multiplier = _progressionEngine.consistencyXpMultiplier(report);
 
-    int xpAwarded = existing?.xpAwarded ?? 0;
-    final statDeltas = <String, int>{};
+      int xpAwarded = existing?.xpAwarded ?? 0;
+      Map<String, int> storedStatXp = existing?.statXpAwarded ?? const {};
+      final statDeltas = <String, int>{};
 
-    if (!wasCompleted && isNowCompleted) {
-      var totalAwarded = 0;
-      for (final reward in quest.statRewards) {
-        final xp = _progressionEngine.applyMultiplier(
-          reward.xpAmount,
-          multiplier,
-        );
-        statDeltas[reward.statId] = (statDeltas[reward.statId] ?? 0) + xp;
-        totalAwarded += xp;
+      if (!wasCompleted && isNowCompleted) {
+        var totalAwarded = 0;
+        final awardedMap = <String, int>{};
+        for (final reward in freshQuest.statRewards) {
+          if (statById(reward.statId) == null) continue;
+          final xp = _progressionEngine.applyMultiplier(
+            reward.xpAmount,
+            multiplier,
+          );
+          if (xp <= 0) continue;
+          statDeltas[reward.statId] = (statDeltas[reward.statId] ?? 0) + xp;
+          awardedMap[reward.statId] = (awardedMap[reward.statId] ?? 0) + xp;
+          totalAwarded += xp;
+        }
+        xpAwarded = totalAwarded;
+        storedStatXp = awardedMap;
+      } else if (wasCompleted && !isNowCompleted) {
+        // Exact per-stat reversal when recorded, avoiding any rounding drift
+        // or corruption if stats/rewards changed mid-day.
+        if (storedStatXp.isNotEmpty) {
+          for (final entry in storedStatXp.entries) {
+            statDeltas[entry.key] = (statDeltas[entry.key] ?? 0) - entry.value;
+          }
+        } else if (freshQuest.totalBaseXp > 0) {
+          final ratio = (existing?.xpAwarded ?? freshQuest.totalBaseXp) /
+              freshQuest.totalBaseXp;
+          for (final reward in freshQuest.statRewards) {
+            final xp = (reward.xpAmount * ratio).round();
+            statDeltas[reward.statId] = (statDeltas[reward.statId] ?? 0) - xp;
+          }
+        }
+        xpAwarded = 0;
+        storedStatXp = const {};
       }
-      xpAwarded = totalAwarded;
-    } else if (wasCompleted && !isNowCompleted) {
-      // Undo XP cleanly if player unchecks or reduces below target today.
-      final ratio = quest.totalBaseXp > 0
-          ? (existing?.xpAwarded ?? quest.totalBaseXp) / quest.totalBaseXp
-          : 1.0;
-      for (final reward in quest.statRewards) {
-        final xp = (reward.xpAmount * ratio).round();
-        statDeltas[reward.statId] = (statDeltas[reward.statId] ?? 0) - xp;
+
+      final log = QuestLog(
+        id: existing?.id ?? _uuid.v4(),
+        questId: freshQuest.id,
+        dateKey: todayKey,
+        progressValue: clamped,
+        isCompleted: isNowCompleted,
+        xpAwarded: xpAwarded,
+        statXpAwarded: storedStatXp,
+        completedAt: isNowCompleted ? (existing?.completedAt ?? now) : null,
+      );
+
+      await _repository.logQuestAndAwardXp(
+        log: log,
+        statXpDeltas: statDeltas,
+      );
+
+      await _reloadState(
+        checkFailures: wasCompleted && !isNowCompleted,
+        checkTitles: true,
+        syncNotifications: false,
+      );
+
+      if (!wasCompleted && isNowCompleted) {
+        await _hapticService.medium();
+        await _checkLevelAndRankUp(prevLevel, prevRank);
+        if (playerLevel.level == prevLevel) {
+          await _soundService.play(SystemSoundCue.questComplete);
+        }
+      } else {
+        await _hapticService.light();
       }
-      xpAwarded = 0;
+
+      _safeNotify();
+    } finally {
+      _inFlightQuestIds.remove(quest.id);
     }
-
-    final log = QuestLog(
-      id: existing?.id ?? _uuid.v4(),
-      questId: quest.id,
-      dateKey: todayKey,
-      progressValue: clamped,
-      isCompleted: isNowCompleted,
-      xpAwarded: xpAwarded,
-      completedAt: isNowCompleted ? (existing?.completedAt ?? now) : null,
-    );
-
-    await _repository.upsertQuestLog(log);
-    if (statDeltas.isNotEmpty) {
-      await _repository.addXpToStats(statDeltas);
-    }
-
-    await _reloadState(checkTitles: true, syncNotifications: true);
-
-    if (!wasCompleted && isNowCompleted) {
-      await _hapticService.medium();
-      await _checkLevelAndRankUp(prevLevel, prevRank);
-      if (playerLevel.level == prevLevel) {
-        await _soundService.play(SystemSoundCue.questComplete);
-      }
-    } else {
-      await _hapticService.light();
-    }
-
-    notifyListeners();
   }
 
   Future<void> _checkLevelAndRankUp(int prevLevel, PlayerRank prevRank) async {
@@ -701,59 +787,74 @@ class SystemController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   Future<void> completePenaltyQuest(Quest quest) async {
-    final prevLevel = playerLevel.level;
-    final prevRank = playerRank;
     final report = _questReports[quest.id];
-    final updatedQuest = quest.copyWith(windowResetAt: now);
+    if (report == null || report.status != ConsistencyStatus.failed) return;
+    if (!_inFlightPenaltyQuestIds.add(quest.id)) return;
 
-    await _repository.upsertQuest(updatedQuest);
-    await _repository.insertConsistencyEvent(
-      ConsistencyEvent(
-        id: _uuid.v4(),
-        questId: quest.id,
-        eventType: ConsistencyEventType.penaltyRecovered,
-        dateKey: todayKey,
-        scoreSnapshot: report?.score ?? 0.0,
-        note: 'Survived Penalty Quest: ${quest.effectivePenaltyTitle}',
-        createdAt: now,
-      ),
-    );
+    try {
+      final freshQuest =
+          _quests.where((q) => q.id == quest.id).firstOrNull ?? quest;
+      final prevLevel = playerLevel.level;
+      final prevRank = playerRank;
 
-    if (quest.penaltyXp > 0) {
-      await _repository.saveProfile(
-        _profile.copyWith(bonusXp: _profile.bonusXp + quest.penaltyXp),
+      final updatedQuest = freshQuest.copyWith(windowResetAt: now);
+      final updatedProfile = freshQuest.penaltyXp > 0
+          ? _profile.copyWith(
+              bonusXp: (_profile.bonusXp + freshQuest.penaltyXp)
+                  .clamp(0, SystemRepository.maxXpCap),
+            )
+          : _profile;
+
+      await _repository.completePenaltyAndAwardXp(
+        updatedQuest: updatedQuest,
+        event: ConsistencyEvent(
+          id: _uuid.v4(),
+          questId: freshQuest.id,
+          eventType: ConsistencyEventType.penaltyRecovered,
+          dateKey: todayKey,
+          scoreSnapshot: report.score,
+          note: 'Survived Penalty Quest: ${freshQuest.effectivePenaltyTitle}',
+          createdAt: now,
+        ),
+        updatedProfile: updatedProfile,
       );
+
+      await _reloadState(checkTitles: true, syncNotifications: false);
+      await _hapticService.heavy();
+      await _checkLevelAndRankUp(prevLevel, prevRank);
+      if (playerLevel.level == prevLevel) {
+        await _soundService.play(SystemSoundCue.questComplete);
+      }
+
+      _enqueuePopup(
+        SystemPopupEvent(
+          header: 'PENALTY ZONE CLEARED',
+          title: 'STANDING RESTORED',
+          message:
+              '"${freshQuest.title}" has exited FAILED status with a fresh rolling window baseline.',
+          tone: SystemAlertTone.bossCleared,
+          highlights: [
+            if (freshQuest.penaltyXp > 0) '+${freshQuest.penaltyXp} BONUS XP',
+            'FAILED STATUS CLEARED',
+          ],
+        ),
+      );
+
+      _safeNotify();
+    } finally {
+      _inFlightPenaltyQuestIds.remove(quest.id);
     }
-
-    await _reloadState(checkTitles: true, syncNotifications: true);
-    await _soundService.play(SystemSoundCue.questComplete);
-    await _hapticService.heavy();
-    await _checkLevelAndRankUp(prevLevel, prevRank);
-
-    _enqueuePopup(
-      SystemPopupEvent(
-        header: 'PENALTY ZONE CLEARED',
-        title: 'STANDING RESTORED',
-        message:
-            '"${quest.title}" has exited FAILED status with a fresh rolling window baseline.',
-        tone: SystemAlertTone.bossCleared,
-        highlights: [
-          if (quest.penaltyXp > 0) '+${quest.penaltyXp} BONUS XP',
-          'FAILED STATUS CLEARED',
-        ],
-      ),
-    );
-
-    notifyListeners();
   }
 
   Future<void> resetQuestWindow(Quest quest) async {
-    final report = _questReports[quest.id];
-    await _repository.upsertQuest(quest.copyWith(windowResetAt: now));
-    await _repository.insertConsistencyEvent(
-      ConsistencyEvent(
+    final freshQuest =
+        _quests.where((q) => q.id == quest.id).firstOrNull ?? quest;
+    final report = _questReports[freshQuest.id];
+    await _repository.resetQuestWindowAtomic(
+      updatedQuest: freshQuest.copyWith(windowResetAt: now),
+      event: ConsistencyEvent(
         id: _uuid.v4(),
-        questId: quest.id,
+        questId: freshQuest.id,
         eventType: ConsistencyEventType.windowReset,
         dateKey: todayKey,
         scoreSnapshot: report?.score ?? 0.0,
@@ -761,9 +862,9 @@ class SystemController extends ChangeNotifier {
         createdAt: now,
       ),
     );
-    await _reloadState(syncNotifications: true);
+    await _reloadState(syncNotifications: false);
     await _hapticService.light();
-    notifyListeners();
+    _safeNotify();
   }
 
   // ---------------------------------------------------------------------------
@@ -783,22 +884,27 @@ class SystemController extends ChangeNotifier {
         ? null
         : _bosses.where((b) => b.id == existingId).firstOrNull;
     final bossId = existing?.id ?? _uuid.v4();
+    final isAlreadyCompleted = existing?.isCompleted ?? false;
 
-    final existingByTitle = <String, bool>{
-      if (existing != null)
-        for (final s in existing.steps) s.title: s.isCompleted,
-    };
+    final remainingExisting = <BossStep>[
+      if (existing != null) ...existing.steps,
+    ];
 
     final steps = <BossStep>[];
     for (var i = 0; i < stepTitles.length; i++) {
       final clean = stepTitles[i].trim();
       if (clean.isEmpty) continue;
+      final matchIndex =
+          remainingExisting.indexWhere((s) => s.title == clean);
+      final matched =
+          matchIndex >= 0 ? remainingExisting.removeAt(matchIndex) : null;
       steps.add(
         BossStep(
-          id: _uuid.v4(),
+          id: matched?.id ?? _uuid.v4(),
           bossId: bossId,
           title: clean,
-          isCompleted: existingByTitle[clean] ?? false,
+          isCompleted:
+              isAlreadyCompleted ? true : (matched?.isCompleted ?? false),
           sortOrder: i,
         ),
       );
@@ -810,111 +916,186 @@ class SystemController extends ChangeNotifier {
       description: description.trim(),
       rank: rank,
       deadlineAt: deadlineAt,
-      isCompleted: existing?.isCompleted ?? false,
+      isCompleted: isAlreadyCompleted,
       completedAt: existing?.completedAt,
       createdAt: existing?.createdAt ?? now,
-      statRewards: statRewards,
+      statRewards: isAlreadyCompleted ? (existing?.statRewards ?? statRewards) : statRewards,
       steps: steps,
     );
 
     await _repository.upsertBossGoal(boss);
     await _reloadState();
     await _hapticService.light();
-    notifyListeners();
+    _safeNotify();
     return boss;
   }
 
   Future<void> toggleBossStep(BossGoal boss, String stepId) async {
-    if (boss.isCompleted) return;
-    final updatedSteps = boss.steps
-        .map(
-          (s) => s.id == stepId ? s.copyWith(isCompleted: !s.isCompleted) : s,
-        )
-        .toList();
-    await _repository.upsertBossGoal(boss.copyWith(steps: updatedSteps));
+    final freshBoss =
+        _bosses.where((b) => b.id == boss.id).firstOrNull ?? boss;
+    if (freshBoss.isCompleted) return;
+    final step = freshBoss.steps.where((s) => s.id == stepId).firstOrNull;
+    if (step == null) return;
+
+    await _repository.toggleBossStepById(stepId, !step.isCompleted);
     await _reloadState();
     await _hapticService.selection();
-    notifyListeners();
+    _safeNotify();
   }
 
   Future<void> clearBossGoal(BossGoal boss) async {
-    if (boss.isCompleted) return;
-    final prevLevel = playerLevel.level;
-    final prevRank = playerRank;
+    if (!_inFlightBossIds.add(boss.id)) return;
+    try {
+      final freshBoss =
+          _bosses.where((b) => b.id == boss.id).firstOrNull ?? boss;
+      if (freshBoss.isCompleted) return;
 
-    final completedSteps =
-        boss.steps.map((s) => s.copyWith(isCompleted: true)).toList();
-    await _repository.upsertBossGoal(
-      boss.copyWith(
-        isCompleted: true,
-        completedAt: now,
-        steps: completedSteps,
-      ),
-    );
+      final prevLevel = playerLevel.level;
+      final prevRank = playerRank;
 
-    final statDeltas = <String, int>{};
-    for (final reward in boss.statRewards) {
-      statDeltas[reward.statId] =
-          (statDeltas[reward.statId] ?? 0) + reward.xpAmount;
+      final statDeltas = <String, int>{};
+      var actualTotalXp = 0;
+      for (final reward in freshBoss.statRewards) {
+        if (statById(reward.statId) == null) continue;
+        statDeltas[reward.statId] =
+            (statDeltas[reward.statId] ?? 0) + reward.xpAmount;
+        actualTotalXp += reward.xpAmount;
+      }
+
+      final completedSteps =
+          freshBoss.steps.map((s) => s.copyWith(isCompleted: true)).toList();
+
+      await _repository.clearBossAndAwardXp(
+        completedBoss: freshBoss.copyWith(
+          isCompleted: true,
+          completedAt: now,
+          steps: completedSteps,
+        ),
+        statXpDeltas: statDeltas,
+      );
+
+      await _reloadState(checkTitles: true);
+      await _hapticService.heavy();
+      await _checkLevelAndRankUp(prevLevel, prevRank);
+      if (playerLevel.level == prevLevel) {
+        await _soundService.play(SystemSoundCue.bossCleared);
+      }
+
+      _enqueuePopup(
+        SystemPopupEvent(
+          header: 'DUNGEON CLEARED',
+          title: freshBoss.title,
+          message: actualTotalXp > 0
+              ? 'Boss milestone conquered! Direct Stat XP has been awarded.'
+              : 'Boss milestone conquered and logged in your Player record!',
+          tone: SystemAlertTone.bossCleared,
+          highlights: [
+            freshBoss.rank.label,
+            if (actualTotalXp > 0) '+$actualTotalXp TOTAL XP',
+          ],
+          buttonLabel: 'CLAIM REWARDS',
+        ),
+      );
+
+      _safeNotify();
+    } finally {
+      _inFlightBossIds.remove(boss.id);
     }
-    if (statDeltas.isNotEmpty) {
-      await _repository.addXpToStats(statDeltas);
-    }
-
-    await _reloadState(checkTitles: true);
-    await _soundService.play(SystemSoundCue.bossCleared);
-    await _hapticService.heavy();
-    await _checkLevelAndRankUp(prevLevel, prevRank);
-
-    _enqueuePopup(
-      SystemPopupEvent(
-        header: 'DUNGEON CLEARED',
-        title: boss.title,
-        message: 'Boss milestone conquered! Direct Stat XP has been awarded.',
-        tone: SystemAlertTone.bossCleared,
-        highlights: [
-          boss.rank.label,
-          '+${boss.totalXp} TOTAL XP',
-        ],
-        buttonLabel: 'CLAIM REWARDS',
-      ),
-    );
-
-    notifyListeners();
   }
 
   Future<void> deleteBossGoal(String bossId) async {
     await _repository.deleteBossGoal(bossId);
     await _reloadState();
-    notifyListeners();
+    _safeNotify();
   }
 
   // ---------------------------------------------------------------------------
   // Vacation / Rest Freeze Mode
   // ---------------------------------------------------------------------------
 
+  /// Toggles freeze for today ONLY without destroying past or future days
+  /// of an existing multi-day Vacation Freeze period.
   Future<void> toggleFreezeToday({String reason = 'Rest / Recovery'}) async {
-    final today = now;
-    final existing = _freezes.where((f) => f.containsDate(today)).toList();
-    if (existing.isNotEmpty) {
-      for (final f in existing) {
-        await _repository.deleteFreezePeriod(f.id);
+    final today = SystemDateUtils.dateOnly(now);
+    final key = SystemDateUtils.toDateKey(today);
+    final overlapping = _freezes.where((f) => f.containsDate(today)).toList();
+
+    if (overlapping.isNotEmpty) {
+      final deleteIds = <String>[];
+      final upserts = <FreezePeriod>[];
+      final yesterdayKey =
+          SystemDateUtils.toDateKey(SystemDateUtils.addDays(today, -1));
+      final tomorrowKey =
+          SystemDateUtils.toDateKey(SystemDateUtils.addDays(today, 1));
+
+      for (final f in overlapping) {
+        final startsToday = f.startDateKey == key;
+        final endsToday = f.endDateKey == key;
+        if (startsToday && endsToday) {
+          deleteIds.add(f.id);
+        } else if (startsToday) {
+          upserts.add(
+            FreezePeriod(
+              id: f.id,
+              startDateKey: tomorrowKey,
+              endDateKey: f.endDateKey,
+              reason: f.reason,
+              createdAt: f.createdAt,
+            ),
+          );
+        } else if (endsToday) {
+          upserts.add(
+            FreezePeriod(
+              id: f.id,
+              startDateKey: f.startDateKey,
+              endDateKey: yesterdayKey,
+              reason: f.reason,
+              createdAt: f.createdAt,
+            ),
+          );
+        } else {
+          // Multi-day freeze spanning past & future: preserve past days and split future days.
+          upserts.add(
+            FreezePeriod(
+              id: f.id,
+              startDateKey: f.startDateKey,
+              endDateKey: yesterdayKey,
+              reason: f.reason,
+              createdAt: f.createdAt,
+            ),
+          );
+          upserts.add(
+            FreezePeriod(
+              id: _uuid.v4(),
+              startDateKey: tomorrowKey,
+              endDateKey: f.endDateKey,
+              reason: f.reason,
+              createdAt: f.createdAt,
+            ),
+          );
+        }
       }
+
+      await _repository.replaceFreezePeriodsAtomic(
+        deleteIds: deleteIds,
+        upserts: upserts,
+      );
+      await _reloadState(checkFailures: true, syncNotifications: false);
     } else {
-      final key = SystemDateUtils.toDateKey(today);
       await _repository.upsertFreezePeriod(
         FreezePeriod(
           id: _uuid.v4(),
           startDateKey: key,
           endDateKey: key,
           reason: reason,
-          createdAt: today,
+          createdAt: now,
         ),
       );
+      await _reloadState(syncNotifications: false);
     }
-    await _reloadState(syncNotifications: true);
+
     await _hapticService.medium();
-    notifyListeners();
+    _safeNotify();
   }
 
   Future<void> addFreezePeriod({
@@ -922,8 +1103,10 @@ class SystemController extends ChangeNotifier {
     required DateTime end,
     required String reason,
   }) async {
-    final orderedStart = start.isBefore(end) ? start : end;
-    final orderedEnd = start.isBefore(end) ? end : start;
+    final s = SystemDateUtils.dateOnly(start);
+    final e = SystemDateUtils.dateOnly(end);
+    final orderedStart = s.isBefore(e) ? s : e;
+    final orderedEnd = s.isBefore(e) ? e : s;
     await _repository.upsertFreezePeriod(
       FreezePeriod(
         id: _uuid.v4(),
@@ -933,15 +1116,15 @@ class SystemController extends ChangeNotifier {
         createdAt: now,
       ),
     );
-    await _reloadState(syncNotifications: true);
+    await _reloadState(syncNotifications: false);
     await _hapticService.light();
-    notifyListeners();
+    _safeNotify();
   }
 
   Future<void> deleteFreezePeriod(String id) async {
     await _repository.deleteFreezePeriod(id);
-    await _reloadState(syncNotifications: true);
-    notifyListeners();
+    await _reloadState(checkFailures: true, syncNotifications: false);
+    _safeNotify();
   }
 
   // ---------------------------------------------------------------------------
@@ -952,12 +1135,25 @@ class SystemController extends ChangeNotifier {
     await _repository.saveProfile(_profile.copyWith(activeTitle: title));
     await _reloadState();
     await _hapticService.selection();
-    notifyListeners();
+    _safeNotify();
   }
 
-  Future<void> createCustomTitle(String title, String description) async {
+  Future<bool> createCustomTitle(String title, String description) async {
     final clean = title.trim();
-    if (clean.isEmpty) return;
+    if (clean.isEmpty) return false;
+
+    final duplicate = _titles.any(
+      (t) => t.title.toLowerCase() == clean.toLowerCase(),
+    );
+    if (duplicate) {
+      await equipTitle(
+        _titles
+            .firstWhere((t) => t.title.toLowerCase() == clean.toLowerCase())
+            .title,
+      );
+      return false;
+    }
+
     final item = SystemTitle(
       id: _uuid.v4(),
       title: clean,
@@ -971,58 +1167,84 @@ class SystemController extends ChangeNotifier {
     await _repository.saveProfile(_profile.copyWith(activeTitle: clean));
     await _reloadState();
     await _hapticService.light();
-    notifyListeners();
+    _safeNotify();
+    return true;
   }
 
   Future<void> deleteCustomTitle(SystemTitle title) async {
     if (!title.isCustom) return;
     await _repository.deleteTitle(title.id);
-    if (_profile.activeTitle == title.title) {
+    final stillExists = _titles.any(
+      (t) => t.id != title.id && t.title == title.title,
+    );
+    if (_profile.activeTitle == title.title && !stillExists) {
       await _repository.saveProfile(
         _profile.copyWith(activeTitle: 'The Awakened'),
       );
     }
     await _reloadState();
-    notifyListeners();
+    _safeNotify();
   }
 
-  Future<void> updateProfile(PlayerProfile updated) async {
+  /// Updates player profile settings. Returns `false` if notifications were
+  /// toggled ON but OS notification permission was denied.
+  Future<bool> updateProfile(PlayerProfile updated) async {
+    var effective = updated;
+    var permissionOk = true;
+    final notificationChanged =
+        updated.notificationsEnabled != _profile.notificationsEnabled ||
+            updated.dailyReminderMinutes != _profile.dailyReminderMinutes;
+
     if (updated.notificationsEnabled && !_profile.notificationsEnabled) {
-      await _notificationService.requestPermissions();
+      final granted = await _notificationService.requestPermissions();
+      if (!granted) {
+        permissionOk = false;
+        effective = updated.copyWith(notificationsEnabled: false);
+      }
     }
-    await _repository.saveProfile(updated);
-    await _reloadState(syncNotifications: true);
-    notifyListeners();
+
+    await _repository.saveProfile(effective);
+    await _reloadState(syncNotifications: notificationChanged);
+    _safeNotify();
+    return permissionOk;
   }
 
-  Future<String> exportBackupAndShare() => _backupService.exportAndShareBackup();
+  Future<String> exportBackupAndShare({Rect? sharePositionOrigin}) =>
+      _backupService.exportAndShareBackup(
+        sharePositionOrigin: sharePositionOrigin,
+      );
 
   Future<String> generateBackupJson() => _backupService.generateBackupJson();
 
   Future<bool> pickAndImportBackupFile() async {
     final imported = await _backupService.pickAndImportBackupFile();
     if (imported) {
-      await _reloadState(syncNotifications: true);
+      _popupQueue.clear();
+      await _reloadState(checkTitles: true, syncNotifications: true);
       await _soundService.play(SystemSoundCue.levelUp);
-      notifyListeners();
+      _safeNotify();
     }
     return imported;
   }
 
   Future<void> importBackupJsonString(String jsonText) async {
     await _backupService.importBackupJsonString(jsonText);
-    await _reloadState(syncNotifications: true);
-    notifyListeners();
+    _popupQueue.clear();
+    await _reloadState(checkTitles: true, syncNotifications: true);
+    _safeNotify();
   }
 
   Future<void> resetAllData() async {
+    _popupQueue.clear();
+    await _notificationService.cancelAll();
     await _repository.resetAllData();
     await _reloadState(syncNotifications: true);
-    notifyListeners();
+    _safeNotify();
   }
 
   @override
   void dispose() {
+    _disposed = true;
     _soundService.dispose();
     super.dispose();
   }

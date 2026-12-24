@@ -50,90 +50,99 @@ class AnalyticsView extends StatelessWidget {
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
             children: [
-              // Overview KPI Grid
-              Row(
-                children: [
-                  Expanded(
-                    child: SystemFrame(
-                      accentColor: summary.failedCount > 0
-                          ? hud.danger
-                          : (summary.atRiskCount > 0 ? hud.atRisk : hud.optimal),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'OVERALL SCORE',
-                            style: TextStyle(
-                              color: hud.textSecondary,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 1.2,
+              // Overview KPI Grid (equal-height cards across text scales)
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: SystemFrame(
+                        accentColor: summary.failedCount > 0
+                            ? hud.danger
+                            : (summary.atRiskCount > 0
+                                ? hud.atRisk
+                                : hud.optimal),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'OVERALL SCORE',
+                              style: TextStyle(
+                                color: hud.textSecondary,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 1.1,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            '${summary.overallPercent}%',
-                            style: TextStyle(
-                              color: hud.primary,
-                              fontSize: 28,
-                              fontWeight: FontWeight.w900,
-                              fontFeatures: const [FontFeature.tabularFigures()],
+                            const SizedBox(height: 6),
+                            Text(
+                              '${summary.overallPercent}%',
+                              style: TextStyle(
+                                color: hud.primary,
+                                fontSize: 28,
+                                fontWeight: FontWeight.w900,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            summary.isCurrentlyFrozen
-                                ? 'Freeze Active Today'
-                                : '${summary.totalActiveQuests} active quests',
-                            style: TextStyle(
-                              color: summary.isCurrentlyFrozen
-                                  ? hud.frozen
-                                  : hud.textSecondary,
-                              fontSize: 11.5,
+                            const SizedBox(height: 2),
+                            Text(
+                              summary.isCurrentlyFrozen
+                                  ? 'Freeze Active Today'
+                                  : '${summary.totalActiveQuests} active quests',
+                              style: TextStyle(
+                                color: summary.isCurrentlyFrozen
+                                    ? hud.frozen
+                                    : hud.textSecondary,
+                                fontSize: 12,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: SystemFrame(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'QUESTS CLEARED',
-                            style: TextStyle(
-                              color: hud.textSecondary,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 1.2,
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: SystemFrame(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'QUESTS CLEARED',
+                              style: TextStyle(
+                                color: hud.textSecondary,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 1.1,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            '${controller.totalCompletedQuestLogs}',
-                            style: TextStyle(
-                              color: hud.textPrimary,
-                              fontSize: 28,
-                              fontWeight: FontWeight.w900,
-                              fontFeatures: const [FontFeature.tabularFigures()],
+                            const SizedBox(height: 6),
+                            Text(
+                              '${controller.totalCompletedQuestLogs}',
+                              style: TextStyle(
+                                color: hud.textPrimary,
+                                fontSize: 28,
+                                fontWeight: FontWeight.w900,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${controller.penaltyRecoveriesCount} penalties survived',
-                            style: TextStyle(
-                              color: hud.textSecondary,
-                              fontSize: 11.5,
+                            const SizedBox(height: 2),
+                            Text(
+                              '${controller.penaltyRecoveriesCount} penalties survived',
+                              style: TextStyle(
+                                color: hud.textSecondary,
+                                fontSize: 12,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
 
               const SizedBox(height: 16),
@@ -156,24 +165,29 @@ class AnalyticsView extends StatelessWidget {
               const SizedBox(height: 6),
               SystemFrame(
                 accentColor: hud.frozen,
-                child: Row(
-                  children: [
-                    Icon(Icons.ac_unit_rounded, color: hud.frozen, size: 22),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        summary.isCurrentlyFrozen
-                            ? 'Today is frozen — rolling windows are paused cleanly.'
-                            : 'Need a sick day or travel break? Freeze today or schedule dates without losing consistency.',
-                        style: TextStyle(color: hud.textSecondary, fontSize: 12.5),
-                      ),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  secondary:
+                      Icon(Icons.ac_unit_rounded, color: hud.frozen, size: 22),
+                  title: Text(
+                    summary.isCurrentlyFrozen
+                        ? 'Freeze Mode Active Today'
+                        : 'Freeze Consistency Today',
+                    style: TextStyle(
+                      color: hud.textPrimary,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
                     ),
-                    const SizedBox(width: 8),
-                    Switch(
-                      value: summary.isCurrentlyFrozen,
-                      onChanged: (_) => controller.toggleFreezeToday(),
-                    ),
-                  ],
+                  ),
+                  subtitle: Text(
+                    summary.isCurrentlyFrozen
+                        ? 'Rolling windows are paused cleanly for today.'
+                        : 'Pause today or schedule multi-day breaks without triggering FAILED.',
+                    style: TextStyle(color: hud.textSecondary, fontSize: 12),
+                  ),
+                  value: summary.isCurrentlyFrozen,
+                  onChanged: (_) => controller.toggleFreezeToday(),
                 ),
               ),
 
@@ -191,6 +205,16 @@ class AnalyticsView extends StatelessWidget {
                 ...activeQuests.map((quest) {
                   final report = controller.reportForQuest(quest.id)!;
                   final statusColor = ConsistencyStatusPill.colorFor(report, hud);
+                  final completedDots = report.dailySnapshots
+                      .where((s) => s.state == DayCellState.completed)
+                      .length;
+                  final missedDots = report.dailySnapshots
+                      .where((s) => s.state == DayCellState.missed)
+                      .length;
+                  final frozenDots = report.dailySnapshots
+                      .where((s) => s.state == DayCellState.frozen)
+                      .length;
+
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: SystemFrame(
@@ -211,6 +235,7 @@ class AnalyticsView extends StatelessWidget {
                                   ),
                                 ),
                               ),
+                              const SizedBox(width: 8),
                               ConsistencyStatusPill(report: report),
                             ],
                           ),
@@ -220,6 +245,7 @@ class AnalyticsView extends StatelessWidget {
                             color: statusColor,
                             height: 7,
                             thresholdMarker: report.threshold,
+                            semanticLabel: '${quest.title} rolling consistency',
                           ),
                           const SizedBox(height: 8),
                           Row(
@@ -248,43 +274,49 @@ class AnalyticsView extends StatelessWidget {
                           ),
                           if (report.dailySnapshots.isNotEmpty) ...[
                             const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 4,
-                              runSpacing: 4,
-                              children: report.dailySnapshots.map((snap) {
-                                Color dotColor;
-                                switch (snap.state) {
-                                  case DayCellState.completed:
-                                    dotColor = hud.optimal;
-                                  case DayCellState.missed:
-                                    dotColor = hud.danger.withValues(alpha: 0.75);
-                                  case DayCellState.frozen:
-                                    dotColor = hud.frozen;
-                                  case DayCellState.pendingToday:
-                                    dotColor = hud.primary.withValues(alpha: 0.4);
-                                  case DayCellState.unscheduled:
-                                    dotColor = hud.borderMuted.withValues(alpha: 0.4);
-                                }
-                                return Tooltip(
-                                  message: '${snap.dateKey}: ${snap.state.name}',
-                                  child: Container(
-                                    width: 11,
-                                    height: 11,
-                                    decoration: BoxDecoration(
-                                      color: dotColor,
-                                      borderRadius: BorderRadius.circular(2.5),
-                                    ),
-                                  ),
-                                );
-                              }).toList(),
+                            Semantics(
+                              label:
+                                  'Window breakdown: $completedDots completed, $missedDots missed, $frozenDots frozen',
+                              child: ExcludeSemantics(
+                                child: Wrap(
+                                  spacing: 4,
+                                  runSpacing: 4,
+                                  children: report.dailySnapshots.map((snap) {
+                                    Color dotColor;
+                                    switch (snap.state) {
+                                      case DayCellState.completed:
+                                        dotColor = hud.optimal;
+                                      case DayCellState.missed:
+                                        dotColor = hud.danger;
+                                      case DayCellState.frozen:
+                                        dotColor = hud.frozen;
+                                      case DayCellState.pendingToday:
+                                        dotColor =
+                                            hud.primary.withValues(alpha: 0.45);
+                                      case DayCellState.unscheduled:
+                                        dotColor = hud.borderMuted
+                                            .withValues(alpha: 0.45);
+                                    }
+                                    return Container(
+                                      width: 11,
+                                      height: 11,
+                                      decoration: BoxDecoration(
+                                        color: dotColor,
+                                        borderRadius:
+                                            BorderRadius.circular(2.5),
+                                      ),
+                                    );
+                                  }).toList(),
+                                ),
+                              ),
                             ),
                           ],
                           if (report.status == ConsistencyStatus.failed) ...[
                             const SizedBox(height: 10),
                             OutlinedButton.icon(
                               style: OutlinedButton.styleFrom(
-                                foregroundColor: hud.danger,
-                                side: BorderSide(color: hud.danger),
+                                foregroundColor: hud.dangerText,
+                                side: BorderSide(color: hud.dangerText),
                               ),
                               onPressed: () => PenaltyQuestDialog.show(
                                 context,
@@ -292,8 +324,10 @@ class AnalyticsView extends StatelessWidget {
                                 quest: quest,
                                 report: report,
                               ),
-                              icon: const Icon(Icons.warning_amber_rounded,
-                                  size: 16),
+                              icon: const Icon(
+                                Icons.warning_amber_rounded,
+                                size: 16,
+                              ),
                               label: const Text('OPEN PENALTY ZONE'),
                             ),
                           ],
@@ -311,13 +345,14 @@ class AnalyticsView extends StatelessWidget {
                   child: Column(
                     children: events.take(10).map((e) {
                       final color = switch (e.eventType) {
-                        ConsistencyEventType.failed => hud.danger,
+                        ConsistencyEventType.failed => hud.dangerText,
                         ConsistencyEventType.penaltyRecovered => hud.optimal,
                         ConsistencyEventType.windowReset => hud.secondary,
                       };
                       final label = switch (e.eventType) {
                         ConsistencyEventType.failed => 'FAILED',
-                        ConsistencyEventType.penaltyRecovered => 'PENALTY CLEARED',
+                        ConsistencyEventType.penaltyRecovered =>
+                          'PENALTY CLEARED',
                         ConsistencyEventType.windowReset => 'WINDOW RESET',
                       };
                       return Padding(
@@ -343,7 +378,7 @@ class AnalyticsView extends StatelessWidget {
                                     '$label • ${e.dateKey}',
                                     style: TextStyle(
                                       color: color,
-                                      fontSize: 11.5,
+                                      fontSize: 12,
                                       fontWeight: FontWeight.w800,
                                     ),
                                   ),

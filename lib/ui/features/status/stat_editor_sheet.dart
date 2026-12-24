@@ -23,6 +23,7 @@ class StatEditorSheet extends StatefulWidget {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (_) => StatEditorSheet(
         controller: controller,
         existingStat: existingStat,
@@ -41,6 +42,7 @@ class _StatEditorSheetState extends State<StatEditorSheet> {
   late String _iconKey;
   late int _colorHex;
   final _formKey = GlobalKey<FormState>();
+  bool _submitting = false;
 
   @override
   void initState() {
@@ -62,27 +64,35 @@ class _StatEditorSheetState extends State<StatEditorSheet> {
   }
 
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;
-    await widget.controller.saveStat(
-      existingId: widget.existingStat?.id,
-      name: _nameController.text,
-      code: _codeController.text,
-      iconKey: _iconKey,
-      colorHex: _colorHex,
-      description: _descController.text,
-    );
-    if (mounted) Navigator.of(context).pop();
+    if (_submitting || !_formKey.currentState!.validate()) return;
+    setState(() => _submitting = true);
+    try {
+      await widget.controller.saveStat(
+        existingId: widget.existingStat?.id,
+        name: _nameController.text,
+        code: _codeController.text,
+        iconKey: _iconKey,
+        colorHex: _colorHex,
+        description: _descController.text,
+      );
+      if (mounted) Navigator.of(context).pop();
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
   }
 
   Future<void> _delete() async {
     final stat = widget.existingStat;
-    if (stat == null) return;
+    if (stat == null || _submitting) return;
+    final xpNote = stat.totalXp > 0
+        ? ' This stat has ${stat.totalXp} XP, which will also be subtracted from your Overall Player XP.'
+        : '';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('DELETE STAT?'),
         content: Text(
-          'Deleting "${stat.name}" removes it from your Status HUD and unlinks its XP rewards from quests.',
+          'Deleting "${stat.name}" removes it from your Status HUD and unlinks its XP rewards from quests.$xpNote',
         ),
         actions: [
           TextButton(
@@ -90,7 +100,10 @@ class _StatEditorSheetState extends State<StatEditorSheet> {
             child: const Text('CANCEL'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: context.hud.danger),
+            style: FilledButton.styleFrom(
+              backgroundColor: ctx.hud.dangerSolid,
+              foregroundColor: Colors.white,
+            ),
             onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text('DELETE'),
           ),
@@ -98,8 +111,13 @@ class _StatEditorSheetState extends State<StatEditorSheet> {
       ),
     );
     if (confirmed == true) {
-      await widget.controller.deleteStat(stat.id);
-      if (mounted) Navigator.of(context).pop();
+      setState(() => _submitting = true);
+      try {
+        await widget.controller.deleteStat(stat.id);
+        if (mounted) Navigator.of(context).pop();
+      } finally {
+        if (mounted) setState(() => _submitting = false);
+      }
     }
   }
 
@@ -123,8 +141,8 @@ class _StatEditorSheetState extends State<StatEditorSheet> {
                     : 'Edit Custom Stat',
                 trailing: widget.existingStat != null
                     ? IconButton(
-                        icon: Icon(Icons.delete_outline, color: hud.danger),
-                        onPressed: _delete,
+                        icon: Icon(Icons.delete_outline, color: hud.dangerText),
+                        onPressed: _submitting ? null : _delete,
                         tooltip: 'Delete stat',
                       )
                     : null,
@@ -138,6 +156,7 @@ class _StatEditorSheetState extends State<StatEditorSheet> {
                       key: const Key('stat_name_input'),
                       controller: _nameController,
                       textCapitalization: TextCapitalization.words,
+                      textInputAction: TextInputAction.next,
                       decoration: const InputDecoration(
                         labelText: 'Stat Name',
                         hintText: 'e.g. Coding, Fitness, Chess',
@@ -154,6 +173,7 @@ class _StatEditorSheetState extends State<StatEditorSheet> {
                       controller: _codeController,
                       maxLength: 4,
                       textCapitalization: TextCapitalization.characters,
+                      textInputAction: TextInputAction.next,
                       decoration: const InputDecoration(
                         labelText: 'Code',
                         hintText: 'COD',
@@ -166,6 +186,7 @@ class _StatEditorSheetState extends State<StatEditorSheet> {
               const SizedBox(height: 12),
               TextFormField(
                 controller: _descController,
+                textInputAction: TextInputAction.done,
                 decoration: const InputDecoration(
                   labelText: 'Description (optional)',
                   hintText: 'What real-life skill does this stat measure?',
@@ -181,39 +202,63 @@ class _StatEditorSheetState extends State<StatEditorSheet> {
                   letterSpacing: 1.5,
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               Wrap(
-                spacing: 10,
-                runSpacing: 10,
+                spacing: 4,
+                runSpacing: 4,
                 children: StatVisualCatalog.colors.map((hex) {
                   final selected = hex == _colorHex;
                   final color = Color(hex);
-                  return GestureDetector(
-                    onTap: () => setState(() => _colorHex = hex),
-                    child: Container(
-                      width: 30,
-                      height: 30,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: color,
-                        border: Border.all(
-                          color: selected ? Colors.white : Colors.transparent,
-                          width: 2.5,
-                        ),
-                        boxShadow: selected
-                            ? [
-                                BoxShadow(
-                                  color: color.withValues(alpha: 0.7),
-                                  blurRadius: 10,
+                  return Semantics(
+                    button: true,
+                    selected: selected,
+                    label: 'Color ${StatVisualCatalog.colorNameFor(hex)}',
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () => setState(() => _colorHex = hex),
+                        child: SizedBox(
+                          width: 48,
+                          height: 48,
+                          child: Center(
+                            child: Container(
+                              width: 32,
+                              height: 32,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: color,
+                                border: Border.all(
+                                  color: selected
+                                      ? Colors.white
+                                      : Colors.transparent,
+                                  width: 2.5,
                                 ),
-                              ]
-                            : null,
+                                boxShadow: selected
+                                    ? [
+                                        BoxShadow(
+                                          color: color.withValues(alpha: 0.7),
+                                          blurRadius: 10,
+                                        ),
+                                      ]
+                                    : null,
+                              ),
+                              child: selected
+                                  ? Icon(
+                                      Icons.check_rounded,
+                                      size: 18,
+                                      color: hud.canvas,
+                                    )
+                                  : null,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   );
                 }).toList(),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               Text(
                 'ICON',
                 style: TextStyle(
@@ -223,31 +268,41 @@ class _StatEditorSheetState extends State<StatEditorSheet> {
                   letterSpacing: 1.5,
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               Wrap(
-                spacing: 8,
-                runSpacing: 8,
+                spacing: 6,
+                runSpacing: 6,
                 children: StatVisualCatalog.icons.entries.map((entry) {
                   final selected = entry.key == _iconKey;
                   final color = Color(_colorHex);
-                  return GestureDetector(
-                    onTap: () => setState(() => _iconKey = entry.key),
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: selected
-                            ? color.withValues(alpha: 0.18)
-                            : hud.surfaceElevated,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: selected ? color : hud.borderMuted,
+                  return Semantics(
+                    button: true,
+                    selected: selected,
+                    label: 'Icon ${entry.key}',
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => setState(() => _iconKey = entry.key),
+                        child: Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? hud.canvas.withValues(alpha: 0.72)
+                                : hud.surfaceElevated,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: selected ? color : hud.borderInteractive,
+                              width: selected ? 1.8 : 1.0,
+                            ),
+                          ),
+                          child: Icon(
+                            entry.value,
+                            color: selected ? color : hud.textSecondary,
+                            size: 22,
+                          ),
                         ),
-                      ),
-                      child: Icon(
-                        entry.value,
-                        color: selected ? color : hud.textSecondary,
-                        size: 20,
                       ),
                     ),
                   );
@@ -258,7 +313,7 @@ class _StatEditorSheetState extends State<StatEditorSheet> {
                 width: double.infinity,
                 child: FilledButton(
                   key: const Key('save_stat_btn'),
-                  onPressed: _save,
+                  onPressed: _submitting ? null : _save,
                   child: Text(
                     widget.existingStat == null ? 'ADD STAT TO HUD' : 'SAVE STAT',
                   ),

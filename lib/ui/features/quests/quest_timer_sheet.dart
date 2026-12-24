@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../domain/models/quest.dart';
 import '../../core/theme/system_theme.dart';
@@ -25,6 +27,7 @@ class QuestTimerSheet extends StatefulWidget {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (_) => QuestTimerSheet(
         controller: controller,
         quest: quest,
@@ -39,14 +42,18 @@ class QuestTimerSheet extends StatefulWidget {
 class _QuestTimerSheetState extends State<QuestTimerSheet> {
   Timer? _ticker;
   bool _running = false;
+  bool _submitting = false;
   int _sessionSeconds = 0;
   DateTime? _startedAt;
+  late String _openedDateKey;
   late int _baseLoggedMinutes;
+  String? _manualError;
   final TextEditingController _manualController = TextEditingController();
 
   @override
   void initState() {
     super.initState();
+    _openedDateKey = widget.controller.todayKey;
     _baseLoggedMinutes =
         widget.controller.todayLogForQuest(widget.quest.id)?.progressValue ?? 0;
   }
@@ -60,12 +67,26 @@ class _QuestTimerSheetState extends State<QuestTimerSheet> {
 
   int get _currentElapsedSeconds {
     if (!_running || _startedAt == null) return _sessionSeconds;
-    return _sessionSeconds +
-        DateTime.now().difference(_startedAt!).inSeconds;
+    final delta = DateTime.now().difference(_startedAt!).inSeconds;
+    return _sessionSeconds + math.max(0, delta);
   }
 
-  int get _totalMinutes =>
-      _baseLoggedMinutes + (_currentElapsedSeconds ~/ 60);
+  int get _effectiveBaseMinutes {
+    // Guard against stale baseline if the timer stayed open past midnight.
+    if (widget.controller.todayKey != _openedDateKey) {
+      return widget.controller
+              .todayLogForQuest(widget.quest.id)
+              ?.progressValue ??
+          0;
+    }
+    return _baseLoggedMinutes;
+  }
+
+  int get _loggedPlusElapsedMinutes {
+    final added =
+        _currentElapsedSeconds > 0 ? (_currentElapsedSeconds / 60).ceil() : 0;
+    return _effectiveBaseMinutes + added;
+  }
 
   void _toggleTimer() {
     setState(() {
@@ -85,15 +106,37 @@ class _QuestTimerSheetState extends State<QuestTimerSheet> {
   }
 
   Future<void> _saveLoggedMinutes(int minutes) async {
+    if (_submitting) return;
+    setState(() {
+      _submitting = true;
+      _running = false;
+      _startedAt = null;
+    });
     _ticker?.cancel();
-    await widget.controller.updateQuestProgress(widget.quest, minutes);
-    if (mounted) Navigator.of(context).pop();
+    try {
+      await widget.controller
+          .updateQuestProgress(widget.quest, minutes.clamp(0, 999999));
+      if (mounted) Navigator.of(context).pop();
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  void _submitManual() {
+    final parsed = int.tryParse(_manualController.text.trim());
+    if (parsed == null || parsed < 0) {
+      setState(() => _manualError = 'Enter a whole number of minutes (0 or more).');
+      return;
+    }
+    setState(() => _manualError = null);
+    _saveLoggedMinutes(parsed);
   }
 
   String _formatClock(int totalSeconds) {
-    final hrs = totalSeconds ~/ 3600;
-    final mins = (totalSeconds % 3600) ~/ 60;
-    final secs = totalSeconds % 60;
+    final safe = math.max(0, totalSeconds);
+    final hrs = safe ~/ 3600;
+    final mins = (safe % 3600) ~/ 60;
+    final secs = safe % 60;
     if (hrs > 0) {
       return '${hrs.toString().padLeft(2, '0')}:${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
     }
@@ -103,8 +146,11 @@ class _QuestTimerSheetState extends State<QuestTimerSheet> {
   @override
   Widget build(BuildContext context) {
     final hud = context.hud;
+    final textScale =
+        MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.5);
+    final ringSize = (170 * textScale).clamp(170.0, 230.0);
     final totalSecondsDisplay =
-        _baseLoggedMinutes * 60 + _currentElapsedSeconds;
+        _effectiveBaseMinutes * 60 + _currentElapsedSeconds;
     final targetSeconds = widget.quest.targetValue * 60;
     final ratio = targetSeconds <= 0
         ? 1.0
@@ -117,10 +163,11 @@ class _QuestTimerSheetState extends State<QuestTimerSheet> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SystemSectionHeader(title: 'System Session Timer'),
+            const SystemSectionHeader(title: 'System Session Timer'),
             const SizedBox(height: 8),
             Text(
               widget.quest.title,
+              textAlign: TextAlign.center,
               style: TextStyle(
                 color: hud.textPrimary,
                 fontSize: 18,
@@ -128,69 +175,85 @@ class _QuestTimerSheetState extends State<QuestTimerSheet> {
               ),
             ),
             const SizedBox(height: 18),
-            SizedBox(
-              width: 170,
-              height: 170,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  SizedBox(
-                    width: 170,
-                    height: 170,
-                    child: CircularProgressIndicator(
-                      value: ratio,
-                      strokeWidth: 9,
-                      backgroundColor: hud.surfaceElevated,
-                      valueColor: AlwaysStoppedAnimation(
-                        ratio >= 1.0 ? hud.optimal : hud.primary,
+            Semantics(
+              label:
+                  'Timer ${_formatClock(totalSecondsDisplay)}, target ${widget.quest.targetValue} minutes',
+              child: SizedBox(
+                width: ringSize,
+                height: ringSize,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    ExcludeSemantics(
+                      child: SizedBox(
+                        width: ringSize,
+                        height: ringSize,
+                        child: CircularProgressIndicator(
+                          value: ratio,
+                          strokeWidth: 9,
+                          backgroundColor: hud.surfaceElevated,
+                          valueColor: AlwaysStoppedAnimation(
+                            ratio >= 1.0 ? hud.optimal : hud.primary,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        _formatClock(totalSecondsDisplay),
-                        style: TextStyle(
-                          color: hud.textPrimary,
-                          fontSize: 28,
-                          fontWeight: FontWeight.w900,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              _formatClock(totalSecondsDisplay),
+                              style: TextStyle(
+                                color: hud.textPrimary,
+                                fontSize: 28,
+                                fontWeight: FontWeight.w900,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              'TARGET: ${widget.quest.targetValue} MIN',
+                              style: TextStyle(
+                                color: hud.textSecondary,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 1.0,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                      Text(
-                        'TARGET: ${widget.quest.targetValue} MIN',
-                        style: TextStyle(
-                          color: hud.textSecondary,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 1.0,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                    ),
+                  ],
+                ),
               ),
             ),
             const SizedBox(height: 18),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              alignment: WrapAlignment.center,
               children: [
                 FilledButton.icon(
-                  onPressed: _toggleTimer,
+                  onPressed: _submitting ? null : _toggleTimer,
                   icon: Icon(
                     _running ? Icons.pause_rounded : Icons.play_arrow_rounded,
                   ),
                   label: Text(_running ? 'PAUSE' : 'START TIMER'),
                 ),
-                const SizedBox(width: 10),
                 OutlinedButton(
-                  onPressed: () {
-                    final addedMinutes = _currentElapsedSeconds > 0
-                        ? (_currentElapsedSeconds / 60).ceil()
-                        : 0;
-                    _saveLoggedMinutes(_baseLoggedMinutes + addedMinutes);
-                  },
+                  onPressed: _submitting
+                      ? null
+                      : () => _saveLoggedMinutes(_loggedPlusElapsedMinutes),
                   child: const Text('SAVE SESSION'),
                 ),
               ],
@@ -202,7 +265,7 @@ class _QuestTimerSheetState extends State<QuestTimerSheet> {
               'QUICK LOG OR MANUAL MINUTES',
               style: TextStyle(
                 color: hud.textSecondary,
-                fontSize: 10.5,
+                fontSize: 11,
                 fontWeight: FontWeight.w800,
                 letterSpacing: 1.4,
               ),
@@ -214,34 +277,36 @@ class _QuestTimerSheetState extends State<QuestTimerSheet> {
               alignment: WrapAlignment.center,
               children: {5, 15, 30, widget.quest.targetValue}.map((min) {
                 return OutlinedButton(
-                  onPressed: () =>
-                      _saveLoggedMinutes(_totalMinutes + min),
+                  onPressed: _submitting
+                      ? null
+                      : () => _saveLoggedMinutes(
+                            _loggedPlusElapsedMinutes + min,
+                          ),
                   child: Text('+$min min'),
                 );
               }).toList(),
             ),
             const SizedBox(height: 12),
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: TextField(
                     controller: _manualController,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
+                    textInputAction: TextInputAction.done,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onSubmitted: (_) => _submitManual(),
+                    decoration: InputDecoration(
                       hintText: 'Set exact total minutes today',
+                      errorText: _manualError,
                       isDense: true,
                     ),
                   ),
                 ),
                 const SizedBox(width: 8),
                 FilledButton(
-                  onPressed: () {
-                    final parsed =
-                        int.tryParse(_manualController.text.trim());
-                    if (parsed != null && parsed >= 0) {
-                      _saveLoggedMinutes(parsed);
-                    }
-                  },
+                  onPressed: _submitting ? null : _submitManual,
                   child: const Text('SET'),
                 ),
               ],

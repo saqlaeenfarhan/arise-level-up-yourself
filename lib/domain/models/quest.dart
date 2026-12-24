@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'date_utils.dart';
 
 enum QuestTrackingType {
@@ -274,6 +276,7 @@ class QuestLog {
     required this.progressValue,
     required this.isCompleted,
     required this.xpAwarded,
+    this.statXpAwarded = const {},
     this.completedAt,
   });
 
@@ -283,6 +286,9 @@ class QuestLog {
   final int progressValue;
   final bool isCompleted;
   final int xpAwarded;
+
+  /// Exact per-stat XP awarded when this log was completed, used for drift-free reversal.
+  final Map<String, int> statXpAwarded;
   final DateTime? completedAt;
 
   QuestLog copyWith({
@@ -292,6 +298,7 @@ class QuestLog {
     int? progressValue,
     bool? isCompleted,
     int? xpAwarded,
+    Map<String, int>? statXpAwarded,
     DateTime? completedAt,
     bool clearCompletedAt = false,
   }) {
@@ -302,6 +309,7 @@ class QuestLog {
       progressValue: progressValue ?? this.progressValue,
       isCompleted: isCompleted ?? this.isCompleted,
       xpAwarded: xpAwarded ?? this.xpAwarded,
+      statXpAwarded: statXpAwarded ?? this.statXpAwarded,
       completedAt:
           clearCompletedAt ? null : (completedAt ?? this.completedAt),
     );
@@ -315,11 +323,35 @@ class QuestLog {
       'progress_value': progressValue,
       'is_completed': isCompleted ? 1 : 0,
       'xp_awarded': xpAwarded,
+      'stat_xp_awarded_json': jsonEncode(statXpAwarded),
       'completed_at': completedAt?.toIso8601String(),
     };
   }
 
   factory QuestLog.fromMap(Map<String, dynamic> map) {
+    final parsedStatXp = <String, int>{};
+    final rawJson = map['stat_xp_awarded_json'];
+    if (rawJson is String && rawJson.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawJson);
+        if (decoded is Map) {
+          for (final entry in decoded.entries) {
+            final val = entry.value;
+            if (entry.key is String && val is num) {
+              parsedStatXp[entry.key as String] = val.toInt();
+            }
+          }
+        }
+      } catch (_) {}
+    } else if (rawJson is Map) {
+      for (final entry in rawJson.entries) {
+        final val = entry.value;
+        if (entry.key is String && val is num) {
+          parsedStatXp[entry.key as String] = val.toInt();
+        }
+      }
+    }
+
     return QuestLog(
       id: map['id'] as String,
       questId: map['quest_id'] as String,
@@ -327,6 +359,7 @@ class QuestLog {
       progressValue: (map['progress_value'] as num?)?.toInt() ?? 0,
       isCompleted: (map['is_completed'] as num?)?.toInt() == 1,
       xpAwarded: (map['xp_awarded'] as num?)?.toInt() ?? 0,
+      statXpAwarded: parsedStatXp,
       completedAt: map['completed_at'] != null
           ? DateTime.tryParse(map['completed_at'] as String)
           : null,

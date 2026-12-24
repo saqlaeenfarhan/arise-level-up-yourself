@@ -13,10 +13,13 @@ class SystemHudPalette extends ThemeExtension<SystemHudPalette> {
     required this.optimal,
     required this.atRisk,
     required this.danger,
+    required this.dangerSolid,
+    required this.dangerText,
     required this.frozen,
     required this.textPrimary,
     required this.textSecondary,
     required this.borderMuted,
+    required this.borderInteractive,
   });
 
   final Color canvas;
@@ -26,11 +29,21 @@ class SystemHudPalette extends ThemeExtension<SystemHudPalette> {
   final Color secondary;
   final Color optimal;
   final Color atRisk;
+
+  /// Vivid crimson for borders, glows, and alert accents.
   final Color danger;
+
+  /// Deep crimson background achieving >= 5.0:1 contrast with white text.
+  final Color dangerSolid;
+
+  /// High-contrast rose-crimson text achieving >= 5.4:1 on dark/tinted alert cards.
+  final Color dangerText;
+
   final Color frozen;
   final Color textPrimary;
   final Color textSecondary;
   final Color borderMuted;
+  final Color borderInteractive;
 
   static const SystemHudPalette cyan = SystemHudPalette(
     canvas: Color(0xFF050814),
@@ -41,25 +54,31 @@ class SystemHudPalette extends ThemeExtension<SystemHudPalette> {
     optimal: Color(0xFF00F5A0),
     atRisk: Color(0xFFFFB020),
     danger: Color(0xFFFF2A5F),
+    dangerSolid: Color(0xFFD9164B),
+    dangerText: Color(0xFFFF6B8B),
     frozen: Color(0xFF7DD3FC),
     textPrimary: Color(0xFFEAF6FF),
-    textSecondary: Color(0xFF8AA4C8),
+    textSecondary: Color(0xFF9BB4D6),
     borderMuted: Color(0xFF1E3254),
+    borderInteractive: Color(0xFF3D5D8F),
   );
 
   static const SystemHudPalette monarch = SystemHudPalette(
     canvas: Color(0xFF070512),
     surface: Color(0xFF120D24),
     surfaceElevated: Color(0xFF1B1338),
-    primary: Color(0xFFA855F7),
-    secondary: Color(0xFF818CF8),
+    primary: Color(0xFFC084FC),
+    secondary: Color(0xFF93A5FD),
     optimal: Color(0xFF34D399),
     atRisk: Color(0xFFFBBF24),
     danger: Color(0xFFFF2A5F),
+    dangerSolid: Color(0xFFD9164B),
+    dangerText: Color(0xFFFF6B8B),
     frozen: Color(0xFF93C5FD),
     textPrimary: Color(0xFFF5F0FF),
-    textSecondary: Color(0xFFA393C7),
+    textSecondary: Color(0xFFB6A6DB),
     borderMuted: Color(0xFF312257),
+    borderInteractive: Color(0xFF5D4499),
   );
 
   static SystemHudPalette forMode(HudThemeMode mode) {
@@ -76,10 +95,13 @@ class SystemHudPalette extends ThemeExtension<SystemHudPalette> {
     Color? optimal,
     Color? atRisk,
     Color? danger,
+    Color? dangerSolid,
+    Color? dangerText,
     Color? frozen,
     Color? textPrimary,
     Color? textSecondary,
     Color? borderMuted,
+    Color? borderInteractive,
   }) {
     return SystemHudPalette(
       canvas: canvas ?? this.canvas,
@@ -90,10 +112,13 @@ class SystemHudPalette extends ThemeExtension<SystemHudPalette> {
       optimal: optimal ?? this.optimal,
       atRisk: atRisk ?? this.atRisk,
       danger: danger ?? this.danger,
+      dangerSolid: dangerSolid ?? this.dangerSolid,
+      dangerText: dangerText ?? this.dangerText,
       frozen: frozen ?? this.frozen,
       textPrimary: textPrimary ?? this.textPrimary,
       textSecondary: textSecondary ?? this.textSecondary,
       borderMuted: borderMuted ?? this.borderMuted,
+      borderInteractive: borderInteractive ?? this.borderInteractive,
     );
   }
 
@@ -109,10 +134,14 @@ class SystemHudPalette extends ThemeExtension<SystemHudPalette> {
       optimal: Color.lerp(optimal, other.optimal, t)!,
       atRisk: Color.lerp(atRisk, other.atRisk, t)!,
       danger: Color.lerp(danger, other.danger, t)!,
+      dangerSolid: Color.lerp(dangerSolid, other.dangerSolid, t)!,
+      dangerText: Color.lerp(dangerText, other.dangerText, t)!,
       frozen: Color.lerp(frozen, other.frozen, t)!,
       textPrimary: Color.lerp(textPrimary, other.textPrimary, t)!,
       textSecondary: Color.lerp(textSecondary, other.textSecondary, t)!,
       borderMuted: Color.lerp(borderMuted, other.borderMuted, t)!,
+      borderInteractive:
+          Color.lerp(borderInteractive, other.borderInteractive, t)!,
     );
   }
 }
@@ -131,7 +160,7 @@ class SystemTheme {
       primary: palette.primary,
       secondary: palette.secondary,
       surface: palette.surface,
-      error: palette.danger,
+      error: palette.dangerSolid,
       onPrimary: palette.canvas,
       onSecondary: palette.canvas,
       onSurface: palette.textPrimary,
@@ -143,6 +172,7 @@ class SystemTheme {
       brightness: Brightness.dark,
       colorScheme: colorScheme,
       scaffoldBackgroundColor: palette.canvas,
+      focusColor: palette.primary.withValues(alpha: 0.24),
       extensions: [palette],
       appBarTheme: AppBarTheme(
         backgroundColor: palette.canvas,
@@ -168,25 +198,26 @@ class SystemTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: palette.surfaceElevated,
-        hintStyle: TextStyle(color: palette.textSecondary.withValues(alpha: 0.7)),
+        hintStyle: TextStyle(color: palette.textSecondary.withValues(alpha: 0.88)),
         labelStyle: TextStyle(color: palette.textSecondary),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: palette.borderMuted),
+          borderSide: BorderSide(color: palette.borderInteractive),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: palette.borderMuted),
+          borderSide: BorderSide(color: palette.borderInteractive),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: palette.primary, width: 1.5),
+          borderSide: BorderSide(color: palette.primary, width: 1.6),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: palette.primary,
           foregroundColor: palette.canvas,
+          minimumSize: const Size(48, 48),
           textStyle: const TextStyle(
             fontWeight: FontWeight.w800,
             letterSpacing: 1.2,
@@ -200,7 +231,8 @@ class SystemTheme {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: palette.primary,
-          side: BorderSide(color: palette.primary.withValues(alpha: 0.7)),
+          minimumSize: const Size(48, 48),
+          side: BorderSide(color: palette.primary.withValues(alpha: 0.75)),
           textStyle: const TextStyle(
             fontWeight: FontWeight.w700,
             letterSpacing: 1.0,
@@ -214,16 +246,20 @@ class SystemTheme {
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) return palette.canvas;
-          return palette.textSecondary;
+          return palette.textPrimary;
         }),
         trackColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) return palette.primary;
           return palette.surfaceElevated;
         }),
+        trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return Colors.transparent;
+          return palette.borderInteractive;
+        }),
       ),
       sliderTheme: SliderThemeData(
         activeTrackColor: palette.primary,
-        inactiveTrackColor: palette.borderMuted,
+        inactiveTrackColor: palette.borderInteractive,
         thumbColor: palette.primary,
         overlayColor: palette.primary.withValues(alpha: 0.2),
         valueIndicatorColor: palette.surfaceElevated,
@@ -297,18 +333,22 @@ class StatVisualCatalog {
     'moon': Icons.bedtime_rounded,
   };
 
-  static const List<int> colors = [
-    0xFF00E5FF, // Electric Cyan
-    0xFF38BDF8, // Ice Blue
-    0xFF00F5A0, // Emerald Pulse
-    0xFFA855F7, // Monarch Violet
-    0xFFFF4D6D, // Crimson Blade
-    0xFFFFB020, // Solar Gold
-    0xFFFB7185, // Rose Neon
-    0xFF2DD4BF, // Teal Aura
-    0xFF818CF8, // Astral Indigo
-    0xFFF97316, // Ember Orange
-  ];
+  static const Map<int, String> colorNames = {
+    0xFF00E5FF: 'Electric Cyan',
+    0xFF38BDF8: 'Ice Blue',
+    0xFF00F5A0: 'Emerald Pulse',
+    0xFFC084FC: 'Monarch Violet',
+    0xFFFF6B8B: 'Crimson Rose',
+    0xFFFFB020: 'Solar Gold',
+    0xFFFB7185: 'Neon Coral',
+    0xFF2DD4BF: 'Teal Aura',
+    0xFF93A5FD: 'Astral Indigo',
+    0xFFFB923C: 'Ember Orange',
+  };
+
+  static List<int> get colors => colorNames.keys.toList(growable: false);
+
+  static String colorNameFor(int hex) => colorNames[hex] ?? 'Custom Color';
 
   static IconData iconFor(String key) => icons[key] ?? Icons.bolt_rounded;
 }

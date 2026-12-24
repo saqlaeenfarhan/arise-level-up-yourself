@@ -54,6 +54,7 @@ void main() {
           threshold: 0.70,
           windowDays: 14,
           graceDays: 3,
+          evaluatedUnits: 10,
           remainingMissBuffer: 2,
           isScheduledToday: true,
           isCompletedToday: false,

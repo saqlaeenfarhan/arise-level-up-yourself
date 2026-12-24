@@ -20,6 +20,7 @@ class FreezeManagerSheet extends StatefulWidget {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (_) => FreezeManagerSheet(controller: controller),
     );
   }
@@ -34,6 +35,7 @@ class _FreezeManagerSheetState extends State<FreezeManagerSheet> {
   DateTime _startDate = SystemDateUtils.dateOnly(DateTime.now());
   DateTime _endDate =
       SystemDateUtils.addDays(SystemDateUtils.dateOnly(DateTime.now()), 2);
+  bool _submitting = false;
 
   @override
   void dispose() {
@@ -42,18 +44,43 @@ class _FreezeManagerSheetState extends State<FreezeManagerSheet> {
   }
 
   Future<void> _pickRange() async {
-    final now = DateTime.now();
+    final today = SystemDateUtils.dateOnly(DateTime.now());
+    final firstDate = SystemDateUtils.addDays(today, -60);
+    final lastDate = SystemDateUtils.addDays(today, 365);
+
+    DateTime clampDate(DateTime d) {
+      if (d.isBefore(firstDate)) return firstDate;
+      if (d.isAfter(lastDate)) return lastDate;
+      return d;
+    }
+
+    final initialStart = clampDate(_startDate);
+    final initialEnd = clampDate(_endDate.isBefore(initialStart) ? initialStart : _endDate);
+
     final picked = await showDateRangePicker(
       context: context,
-      firstDate: now.subtract(const Duration(days: 60)),
-      lastDate: now.add(const Duration(days: 365)),
-      initialDateRange: DateTimeRange(start: _startDate, end: _endDate),
+      firstDate: firstDate,
+      lastDate: lastDate,
+      initialDateRange: DateTimeRange(start: initialStart, end: initialEnd),
     );
-    if (picked != null) {
-      setState(() {
-        _startDate = SystemDateUtils.dateOnly(picked.start);
-        _endDate = SystemDateUtils.dateOnly(picked.end);
-      });
+    if (!mounted || picked == null) return;
+    setState(() {
+      _startDate = SystemDateUtils.dateOnly(picked.start);
+      _endDate = SystemDateUtils.dateOnly(picked.end);
+    });
+  }
+
+  Future<void> _scheduleFreeze() async {
+    if (_submitting) return;
+    setState(() => _submitting = true);
+    try {
+      await widget.controller.addFreezePeriod(
+        start: _startDate,
+        end: _endDate,
+        reason: _reasonController.text,
+      );
+    } finally {
+      if (mounted) setState(() => _submitting = false);
     }
   }
 
@@ -90,7 +117,8 @@ class _FreezeManagerSheetState extends State<FreezeManagerSheet> {
                     children: [
                       ListTile(
                         contentPadding: EdgeInsets.zero,
-                        leading: Icon(Icons.date_range_rounded, color: hud.frozen),
+                        leading:
+                            Icon(Icons.date_range_rounded, color: hud.frozen),
                         title: Text(
                           '${SystemDateUtils.toDateKey(_startDate)}  →  ${SystemDateUtils.toDateKey(_endDate)}',
                           style: const TextStyle(fontWeight: FontWeight.w800),
@@ -100,6 +128,7 @@ class _FreezeManagerSheetState extends State<FreezeManagerSheet> {
                       ),
                       TextField(
                         controller: _reasonController,
+                        textInputAction: TextInputAction.done,
                         decoration: const InputDecoration(
                           labelText: 'Reason (optional)',
                           isDense: true,
@@ -113,13 +142,7 @@ class _FreezeManagerSheetState extends State<FreezeManagerSheet> {
                             backgroundColor: hud.frozen,
                             foregroundColor: hud.canvas,
                           ),
-                          onPressed: () async {
-                            await widget.controller.addFreezePeriod(
-                              start: _startDate,
-                              end: _endDate,
-                              reason: _reasonController.text,
-                            );
-                          },
+                          onPressed: _submitting ? null : _scheduleFreeze,
                           icon: const Icon(Icons.ac_unit_rounded, size: 18),
                           label: const Text('SCHEDULE FREEZE PERIOD'),
                         ),
@@ -141,10 +164,12 @@ class _FreezeManagerSheetState extends State<FreezeManagerSheet> {
                   const SizedBox(height: 8),
                   ...freezes.map(
                     (f) => ListTile(
-                      dense: true,
                       contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.ac_unit_rounded,
-                          color: hud.frozen, size: 18),
+                      leading: Icon(
+                        Icons.ac_unit_rounded,
+                        color: hud.frozen,
+                        size: 20,
+                      ),
                       title: Text(
                         f.startDateKey == f.endDateKey
                             ? f.startDateKey
@@ -153,8 +178,12 @@ class _FreezeManagerSheetState extends State<FreezeManagerSheet> {
                       ),
                       subtitle: Text(f.reason),
                       trailing: IconButton(
-                        icon: Icon(Icons.delete_outline,
-                            size: 18, color: hud.danger),
+                        tooltip: 'Delete freeze period ${f.startDateKey}',
+                        icon: Icon(
+                          Icons.delete_outline,
+                          size: 20,
+                          color: hud.dangerText,
+                        ),
                         onPressed: () =>
                             widget.controller.deleteFreezePeriod(f.id),
                       ),

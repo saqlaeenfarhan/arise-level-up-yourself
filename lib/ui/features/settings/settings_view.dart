@@ -8,13 +8,24 @@ import '../../core/widgets/system_frame.dart';
 import '../status/titles_sheet.dart';
 import '../system_controller.dart';
 
-class SettingsView extends StatelessWidget {
+class SettingsView extends StatefulWidget {
   const SettingsView({
     super.key,
     required this.controller,
   });
 
   final SystemController controller;
+
+  @override
+  State<SettingsView> createState() => _SettingsViewState();
+}
+
+class _SettingsViewState extends State<SettingsView> {
+  double? _draftWindowDays;
+  double? _draftThreshold;
+  double? _draftGraceDays;
+
+  SystemController get controller => widget.controller;
 
   Future<void> _editPlayerName(BuildContext context) async {
     final updated = await showDialog<String>(
@@ -38,23 +49,26 @@ class SettingsView extends StatelessWidget {
         minute: profile.reminderMinute,
       ),
     );
-    if (picked != null) {
-      await controller.updateProfile(
-        profile.copyWith(
-          dailyReminderMinutes: picked.hour * 60 + picked.minute,
-        ),
-      );
-    }
+    if (!mounted || picked == null) return;
+    await controller.updateProfile(
+      profile.copyWith(
+        dailyReminderMinutes: picked.hour * 60 + picked.minute,
+      ),
+    );
   }
 
-  Future<void> _exportBackup(BuildContext context) async {
+  Future<void> _exportBackup(BuildContext tileContext) async {
+    Rect? origin;
+    final renderObj = tileContext.findRenderObject();
+    if (renderObj is RenderBox && renderObj.hasSize) {
+      origin = renderObj.localToGlobal(Offset.zero) & renderObj.size;
+    }
     try {
-      await controller.exportBackupAndShare();
+      await controller.exportBackupAndShare(sharePositionOrigin: origin);
     } catch (_) {
-      // Fallback: copy backup JSON directly to clipboard.
       final jsonText = await controller.generateBackupJson();
       await Clipboard.setData(ClipboardData(text: jsonText));
-      if (context.mounted) {
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Backup JSON copied to clipboard.'),
@@ -97,7 +111,10 @@ class SettingsView extends StatelessWidget {
             child: const Text('CANCEL'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: context.hud.danger),
+            style: FilledButton.styleFrom(
+              backgroundColor: ctx.hud.dangerSolid,
+              foregroundColor: Colors.white,
+            ),
             onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text('ERASE ALL'),
           ),
@@ -117,6 +134,12 @@ class SettingsView extends StatelessWidget {
       listenable: controller,
       builder: (context, _) {
         final profile = controller.profile;
+        final windowVal = (_draftWindowDays ?? profile.defaultWindowDays.toDouble())
+            .clamp(7.0, 60.0);
+        final thresholdVal =
+            (_draftThreshold ?? profile.defaultThreshold).clamp(0.40, 0.95);
+        final graceVal = (_draftGraceDays ?? profile.defaultGraceDays.toDouble())
+            .clamp(0.0, 10.0);
 
         return Scaffold(
           appBar: AppBar(title: const Text('SYSTEM')),
@@ -140,8 +163,10 @@ class SettingsView extends StatelessWidget {
                     const Divider(height: 1),
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.military_tech_outlined,
-                          color: hud.secondary),
+                      leading: Icon(
+                        Icons.military_tech_outlined,
+                        color: hud.secondary,
+                      ),
                       title: const Text('Equipped Title'),
                       subtitle: Text(profile.activeTitle),
                       trailing: const Icon(Icons.chevron_right),
@@ -196,7 +221,7 @@ class SettingsView extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          '${profile.defaultWindowDays} days',
+                          '${windowVal.round()} days',
                           style: TextStyle(
                             color: hud.primary,
                             fontWeight: FontWeight.w800,
@@ -204,13 +229,22 @@ class SettingsView extends StatelessWidget {
                         ),
                       ],
                     ),
-                    Slider(
-                      value: profile.defaultWindowDays.toDouble(),
-                      min: 7,
-                      max: 60,
-                      divisions: 53,
-                      onChanged: (v) => controller.updateProfile(
-                        profile.copyWith(defaultWindowDays: v.round()),
+                    Semantics(
+                      label: 'Default rolling window days',
+                      child: Slider(
+                        value: windowVal,
+                        min: 7,
+                        max: 60,
+                        divisions: 53,
+                        label: '${windowVal.round()} days',
+                        semanticFormatterCallback: (v) => '${v.round()} days',
+                        onChanged: (v) => setState(() => _draftWindowDays = v),
+                        onChangeEnd: (v) async {
+                          setState(() => _draftWindowDays = null);
+                          await controller.updateProfile(
+                            profile.copyWith(defaultWindowDays: v.round()),
+                          );
+                        },
                       ),
                     ),
                     Row(
@@ -224,21 +258,31 @@ class SettingsView extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          '${(profile.defaultThreshold * 100).round()}%',
+                          '${(thresholdVal * 100).round()}%',
                           style: TextStyle(
-                            color: hud.danger,
+                            color: hud.dangerText,
                             fontWeight: FontWeight.w800,
                           ),
                         ),
                       ],
                     ),
-                    Slider(
-                      value: profile.defaultThreshold,
-                      min: 0.40,
-                      max: 0.95,
-                      divisions: 11,
-                      onChanged: (v) => controller.updateProfile(
-                        profile.copyWith(defaultThreshold: v),
+                    Semantics(
+                      label: 'Default failure threshold percentage',
+                      child: Slider(
+                        value: thresholdVal,
+                        min: 0.40,
+                        max: 0.95,
+                        divisions: 11,
+                        label: '${(thresholdVal * 100).round()}%',
+                        semanticFormatterCallback: (v) =>
+                            '${(v * 100).round()}%',
+                        onChanged: (v) => setState(() => _draftThreshold = v),
+                        onChangeEnd: (v) async {
+                          setState(() => _draftThreshold = null);
+                          await controller.updateProfile(
+                            profile.copyWith(defaultThreshold: v),
+                          );
+                        },
                       ),
                     ),
                     Row(
@@ -252,7 +296,7 @@ class SettingsView extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          '${profile.defaultGraceDays} days',
+                          '${graceVal.round()} days',
                           style: TextStyle(
                             color: hud.secondary,
                             fontWeight: FontWeight.w800,
@@ -260,13 +304,22 @@ class SettingsView extends StatelessWidget {
                         ),
                       ],
                     ),
-                    Slider(
-                      value: profile.defaultGraceDays.toDouble(),
-                      min: 0,
-                      max: 10,
-                      divisions: 10,
-                      onChanged: (v) => controller.updateProfile(
-                        profile.copyWith(defaultGraceDays: v.round()),
+                    Semantics(
+                      label: 'Default ramp-up grace days',
+                      child: Slider(
+                        value: graceVal,
+                        min: 0,
+                        max: 10,
+                        divisions: 10,
+                        label: '${graceVal.round()} days',
+                        semanticFormatterCallback: (v) => '${v.round()} days',
+                        onChanged: (v) => setState(() => _draftGraceDays = v),
+                        onChangeEnd: (v) async {
+                          setState(() => _draftGraceDays = null);
+                          await controller.updateProfile(
+                            profile.copyWith(defaultGraceDays: v.round()),
+                          );
+                        },
                       ),
                     ),
                   ],
@@ -281,8 +334,10 @@ class SettingsView extends StatelessWidget {
                   children: [
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
-                      secondary: Icon(Icons.notifications_active_outlined,
-                          color: hud.primary),
+                      secondary: Icon(
+                        Icons.notifications_active_outlined,
+                        color: hud.primary,
+                      ),
                       title: const Text('System Reminder Notifications'),
                       subtitle: Text(
                         profile.notificationsEnabled
@@ -290,9 +345,20 @@ class SettingsView extends StatelessWidget {
                             : 'Disabled',
                       ),
                       value: profile.notificationsEnabled,
-                      onChanged: (v) => controller.updateProfile(
-                        profile.copyWith(notificationsEnabled: v),
-                      ),
+                      onChanged: (v) async {
+                        final ok = await controller.updateProfile(
+                          profile.copyWith(notificationsEnabled: v),
+                        );
+                        if (!ok && context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Notification permission denied. Enable notifications in OS Settings.',
+                              ),
+                            ),
+                          );
+                        }
+                      },
                     ),
                     if (profile.notificationsEnabled)
                       ListTile(
@@ -312,10 +378,13 @@ class SettingsView extends StatelessWidget {
                     const Divider(height: 1),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
-                      secondary: Icon(Icons.volume_up_outlined,
-                          color: hud.secondary),
+                      secondary: Icon(
+                        Icons.volume_up_outlined,
+                        color: hud.secondary,
+                      ),
                       title: const Text('Synthesized System Sound Effects'),
-                      subtitle: const Text('Level-up chime, quest complete & alerts'),
+                      subtitle:
+                          const Text('Level-up chime, quest complete & alerts'),
                       value: profile.soundEnabled,
                       onChanged: (v) async {
                         await controller
@@ -347,15 +416,19 @@ class SettingsView extends StatelessWidget {
               SystemFrame(
                 child: Column(
                   children: [
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.upload_file_rounded,
-                          color: hud.primary),
-                      title: const Text('Export JSON Backup'),
-                      subtitle: const Text(
-                        'Save or share a full snapshot of your stats, quests & history',
+                    Builder(
+                      builder: (tileCtx) => ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          Icons.upload_file_rounded,
+                          color: hud.primary,
+                        ),
+                        title: const Text('Export JSON Backup'),
+                        subtitle: const Text(
+                          'Save or share a full snapshot of your stats, quests & history',
+                        ),
+                        onTap: () => _exportBackup(tileCtx),
                       ),
-                      onTap: () => _exportBackup(context),
                     ),
                     const Divider(height: 1),
                     ListTile(
@@ -370,11 +443,13 @@ class SettingsView extends StatelessWidget {
                     const Divider(height: 1),
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.delete_forever_outlined,
-                          color: hud.danger),
+                      leading: Icon(
+                        Icons.delete_forever_outlined,
+                        color: hud.dangerText,
+                      ),
                       title: Text(
                         'Reset All Local Data',
-                        style: TextStyle(color: hud.danger),
+                        style: TextStyle(color: hud.dangerText),
                       ),
                       subtitle: const Text('Return to the Awakening sequence'),
                       onTap: () => _confirmReset(context),

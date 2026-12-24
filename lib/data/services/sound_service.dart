@@ -21,7 +21,9 @@ class SoundService {
 
   bool _enabled;
   final bool _platformSupported;
+  bool _disposed = false;
   AudioPlayer? _player;
+  Future<void> _playChain = Future<void>.value();
   final Map<SystemSoundCue, Uint8List> _cache = {};
 
   bool get enabled => _enabled;
@@ -30,21 +32,53 @@ class SoundService {
     _enabled = value;
   }
 
-  Future<void> play(SystemSoundCue cue) async {
-    if (!_enabled || !_platformSupported) return;
-    try {
-      _player ??= AudioPlayer();
-      final bytes = _cache.putIfAbsent(cue, () => _synthesize(cue));
-      await _player!.stop();
-      await _player!.play(BytesSource(bytes));
-    } catch (_) {
-      // Gracefully no-op in headless widget/unit tests or unsupported hosts.
+  Future<void> play(SystemSoundCue cue) {
+    if (!_enabled || !_platformSupported || _disposed) {
+      return Future<void>.value();
     }
+    _playChain = _playChain.then((_) async {
+      if (!_enabled || !_platformSupported || _disposed) return;
+      try {
+        if (_player == null) {
+          final player = AudioPlayer();
+          await player.setAudioContext(
+            AudioContext(
+              android: const AudioContextAndroid(
+                isSpeakerphoneOn: false,
+                stayAwake: false,
+                contentType: AndroidContentType.sonification,
+                usageType: AndroidUsageType.assistanceSonification,
+                audioFocus: AndroidAudioFocus.none,
+              ),
+              iOS: AudioContextIOS(
+                category: AVAudioSessionCategory.ambient,
+                options: const {AVAudioSessionOptions.mixWithOthers},
+              ),
+            ),
+          );
+          if (_disposed) {
+            await player.dispose();
+            return;
+          }
+          _player = player;
+        }
+        final bytes = _cache.putIfAbsent(cue, () => _synthesize(cue));
+        await _player!.stop();
+        await _player!.play(BytesSource(bytes, mimeType: 'audio/wav'));
+      } catch (_) {
+        // Gracefully no-op in headless widget/unit tests or unsupported hosts.
+      }
+    });
+    return _playChain;
   }
 
   Future<void> dispose() async {
+    _disposed = true;
+    final player = _player;
+    _player = null;
+    _cache.clear();
     try {
-      await _player?.dispose();
+      await player?.dispose();
     } catch (_) {}
   }
 
@@ -94,7 +128,6 @@ class SoundService {
           continue;
         }
         final t = i / sampleRate;
-        // Soft attack/decay envelope to eliminate click artifacts.
         final progress = i / count;
         final attack = (i / (sampleRate * 0.006)).clamp(0.0, 1.0);
         final decay = math.pow(1.0 - progress, 1.35).toDouble();
@@ -123,9 +156,9 @@ class SoundService {
     byteData.setUint32(4, 36 + dataSize, Endian.little);
     writeAscii(8, 'WAVE');
     writeAscii(12, 'fmt ');
-    byteData.setUint32(16, 16, Endian.little); // PCM
-    byteData.setUint16(20, 1, Endian.little); // Linear PCM
-    byteData.setUint16(22, 1, Endian.little); // Mono
+    byteData.setUint32(16, 16, Endian.little);
+    byteData.setUint16(20, 1, Endian.little);
+    byteData.setUint16(22, 1, Endian.little);
     byteData.setUint32(24, sampleRate, Endian.little);
     byteData.setUint32(28, sampleRate * 2, Endian.little);
     byteData.setUint16(32, 2, Endian.little);

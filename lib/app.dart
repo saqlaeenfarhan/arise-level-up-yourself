@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import 'domain/models/player_profile.dart';
 import 'ui/core/theme/system_theme.dart';
 import 'ui/core/widgets/system_notification_dialog.dart';
 import 'ui/features/analytics/analytics_view.dart';
@@ -22,15 +23,20 @@ class AriseApp extends StatefulWidget {
   State<AriseApp> createState() => _AriseAppState();
 }
 
-class _AriseAppState extends State<AriseApp> {
-  late final GoRouter _router;
+class _AriseAppState extends State<AriseApp> with WidgetsBindingObserver {
+  late GoRouter _router;
   final GlobalKey<NavigatorState> _rootNavigatorKey =
       GlobalKey<NavigatorState>();
   bool _showingPopup = false;
+  late HudThemeMode _cachedThemeMode;
+  late ThemeData _cachedTheme;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _cachedThemeMode = widget.controller.profile.themeMode;
+    _cachedTheme = SystemTheme.build(_cachedThemeMode);
     _router = _buildRouter();
     widget.controller.addListener(_onControllerChanged);
     if (widget.controller.hasPendingPopup) {
@@ -41,7 +47,28 @@ class _AriseAppState extends State<AriseApp> {
   }
 
   @override
+  void didUpdateWidget(covariant AriseApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      _router.dispose();
+      _cachedThemeMode = widget.controller.profile.themeMode;
+      _cachedTheme = SystemTheme.build(_cachedThemeMode);
+      _router = _buildRouter();
+      widget.controller.addListener(_onControllerChanged);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      widget.controller.refreshForCurrentDate();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.controller.removeListener(_onControllerChanged);
     _router.dispose();
     super.dispose();
@@ -49,6 +76,13 @@ class _AriseAppState extends State<AriseApp> {
 
   void _onControllerChanged() {
     if (!mounted) return;
+    final nextMode = widget.controller.profile.themeMode;
+    if (nextMode != _cachedThemeMode) {
+      setState(() {
+        _cachedThemeMode = nextMode;
+        _cachedTheme = SystemTheme.build(nextMode);
+      });
+    }
     if (widget.controller.hasPendingPopup && !_showingPopup) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _drainPopups();
@@ -58,17 +92,28 @@ class _AriseAppState extends State<AriseApp> {
 
   Future<void> _drainPopups() async {
     if (_showingPopup || !mounted) return;
+    if (!widget.controller.profile.onboardingCompleted) return;
     final navContext = _rootNavigatorKey.currentContext;
-    if (navContext == null) return;
+    if (navContext == null || !navContext.mounted) {
+      if (widget.controller.hasPendingPopup) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _drainPopups();
+        });
+      }
+      return;
+    }
 
     _showingPopup = true;
     try {
-      while (mounted && widget.controller.hasPendingPopup) {
-        final event = widget.controller.dequeuePopup();
-        if (event == null) break;
+      while (mounted &&
+          widget.controller.hasPendingPopup &&
+          widget.controller.profile.onboardingCompleted) {
         final ctx = _rootNavigatorKey.currentContext;
         if (ctx == null || !ctx.mounted) break;
-        await SystemNotificationDialog.show(ctx, event);
+        final next = widget.controller.peekNextPopup();
+        if (next == null) break;
+        widget.controller.dequeuePopup();
+        await SystemNotificationDialog.show(ctx, next);
       }
     } finally {
       _showingPopup = false;
@@ -154,17 +199,11 @@ class _AriseAppState extends State<AriseApp> {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: widget.controller,
-      builder: (context, _) {
-        final theme = SystemTheme.build(widget.controller.profile.themeMode);
-        return MaterialApp.router(
-          title: 'ARISE',
-          debugShowCheckedModeBanner: false,
-          theme: theme,
-          routerConfig: _router,
-        );
-      },
+    return MaterialApp.router(
+      title: 'ARISE',
+      debugShowCheckedModeBanner: false,
+      theme: _cachedTheme,
+      routerConfig: _router,
     );
   }
 }
@@ -193,14 +232,14 @@ class _SystemShellScaffold extends StatelessWidget {
               color: hud.surface,
               border: Border(
                 top: BorderSide(
-                  color: hud.primary.withValues(alpha: 0.25),
+                  color: hud.primary.withValues(alpha: 0.28),
                 ),
               ),
             ),
             child: NavigationBar(
               backgroundColor: Colors.transparent,
               elevation: 0,
-              indicatorColor: hud.primary.withValues(alpha: 0.16),
+              indicatorColor: hud.primary.withValues(alpha: 0.18),
               selectedIndex: navigationShell.currentIndex,
               onDestinationSelected: (index) {
                 navigationShell.goBranch(
@@ -215,17 +254,28 @@ class _SystemShellScaffold extends StatelessWidget {
                   label: 'Status',
                 ),
                 NavigationDestination(
+                  tooltip: failedCount > 0
+                      ? 'Quests ($failedCount failed)'
+                      : 'Quests',
                   icon: Badge(
                     isLabelVisible: failedCount > 0,
-                    backgroundColor: hud.danger,
-                    label: Text('$failedCount'),
+                    backgroundColor: hud.dangerSolid,
+                    textColor: Colors.white,
+                    label: Text(
+                      '$failedCount',
+                      semanticsLabel: '$failedCount failed quests',
+                    ),
                     child: Icon(Icons.assignment_outlined,
                         color: hud.textSecondary),
                   ),
                   selectedIcon: Badge(
                     isLabelVisible: failedCount > 0,
-                    backgroundColor: hud.danger,
-                    label: Text('$failedCount'),
+                    backgroundColor: hud.dangerSolid,
+                    textColor: Colors.white,
+                    label: Text(
+                      '$failedCount',
+                      semanticsLabel: '$failedCount failed quests',
+                    ),
                     child: Icon(Icons.assignment_turned_in_rounded,
                         color: hud.primary),
                   ),

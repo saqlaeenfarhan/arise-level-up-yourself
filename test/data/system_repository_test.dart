@@ -162,5 +162,92 @@ void main() {
       expect(restored.bosses.first.steps.first.isCompleted, isTrue);
       expect(restored.freezes.length, 1);
     });
+
+    test('editing existing stats and quests preserves child rows (no ON DELETE CASCADE wipe)', () async {
+      final stat = CustomStat(
+        id: 's_keep',
+        name: 'Coding',
+        code: 'COD',
+        iconKey: 'code',
+        colorHex: 0xFF00E5FF,
+        description: '',
+        totalXp: 100,
+        sortOrder: 0,
+        isArchived: false,
+        createdAt: DateTime(2026, 1, 1),
+      );
+      await repo.upsertStat(stat);
+
+      final quest = Quest(
+        id: 'q_keep',
+        title: 'Daily Code',
+        description: '',
+        trackingType: QuestTrackingType.check,
+        targetValue: 1,
+        unitLabel: '',
+        scheduleType: QuestScheduleType.daily,
+        weekdaysMask: SystemDateUtils.allWeekdaysMask,
+        weeklyTarget: 5,
+        windowDays: 14,
+        minThreshold: 0.70,
+        graceDays: 3,
+        penaltyTitle: '',
+        penaltyXp: 30,
+        statRewards: const [QuestStatReward(statId: 's_keep', xpAmount: 40)],
+        isArchived: false,
+        sortOrder: 0,
+        createdAt: DateTime(2026, 1, 1),
+      );
+      await repo.upsertQuest(quest);
+
+      await repo.upsertQuestLog(
+        QuestLog(
+          id: 'l_keep',
+          questId: 'q_keep',
+          dateKey: '2026-01-05',
+          progressValue: 1,
+          isCompleted: true,
+          xpAwarded: 40,
+          statXpAwarded: const {'s_keep': 40},
+          completedAt: DateTime(2026, 1, 5),
+        ),
+      );
+
+      // 1. Update existing stat -> quest_stat_rewards MUST survive!
+      await repo.upsertStat(stat.copyWith(name: 'Software Engineering'));
+      final questsAfterStatEdit = await repo.getQuests();
+      expect(questsAfterStatEdit.first.statRewards.length, 1);
+      expect(questsAfterStatEdit.first.statRewards.first.statId, 's_keep');
+
+      // 2. Update existing quest -> quest_logs MUST survive!
+      await repo.upsertQuest(quest.copyWith(title: 'Deep Coding Sprint'));
+      final logsAfterQuestEdit = await repo.getAllQuestLogs();
+      expect(logsAfterQuestEdit.length, 1);
+      expect(logsAfterQuestEdit.first.dateKey, '2026-01-05');
+      expect(logsAfterQuestEdit.first.statXpAwarded['s_keep'], 40);
+    });
+
+    test('backup import rejects unsupported schema_version and ignores orphan foreign keys', () async {
+      await expectLater(
+        () => repo.importBackupJson('{"app":"ARISE","schema_version":99,"player_profile":{}}'),
+        throwsFormatException,
+      );
+
+      // Valid v1 backup with UTF-8 BOM + orphan stat_id reward + orphan quest_id log
+      const bomBackup = '\uFEFF{'
+          '"schema_version": 1,'
+          '"app": "ARISE",'
+          '"player_profile": {"player_name": "Araf", "onboarding_completed": 1},'
+          '"custom_stats": [{"id": "s1", "name": "Code", "code": "COD", "icon_key": "code", "color_hex": 65535, "total_xp": 50}],'
+          '"quests": [{"id": "q1", "title": "Code", "tracking_type": "check", "schedule_type": "daily", "stat_rewards": [{"stat_id": "s1", "xp_amount": 20}, {"stat_id": "deleted_stat", "xp_amount": 99}]}],'
+          '"quest_logs": [{"id": "l1", "quest_id": "deleted_quest", "date_key": "2026-01-01", "is_completed": 1}]'
+          '}';
+
+      await repo.importBackupJson(bomBackup);
+      final snap = await repo.loadSnapshot();
+      expect(snap.profile.playerName, 'Araf');
+      expect(snap.quests.first.statRewards.length, 1);
+      expect(snap.logs, isEmpty);
+    });
   });
 }

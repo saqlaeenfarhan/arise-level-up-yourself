@@ -81,8 +81,8 @@ void main() {
       expect(report.completedCount, 11);
       expect(report.status, ConsistencyStatus.optimal);
       expect(report.scorePercent, 85);
-      // 11/14 = 78.5%, 11/15 = 73.3%, 11/16 = 68.75% -> 2 misses buffer
-      expect(report.remainingMissBuffer, 2);
+      // Forward rolling simulation accounts for completed days sliding off the window.
+      expect(report.remainingMissBuffer, 1);
     });
 
     test('dropping below threshold marks quest as FAILED', () {
@@ -290,8 +290,115 @@ void main() {
 
       expect(report.scheduledCount, 6);
       expect(report.completedCount, 5);
-      expect(report.scorePercent, 83);
+      expect(report.scorePercent, 90);
       expect(report.status, ConsistencyStatus.optimal);
+    });
+
+    test('remainingMissBuffer accounts for rolling-window drop-off instead of false safety', () {
+      // Daily quest, 10-day window, 70% threshold, created 20 days ago.
+      // Completed days 1..7 (Jan 1..7), missed days 8..9 (Jan 8..9).
+      // On Jan 10 (pending): 7/9 = 77.8% (AT RISK). Skipping Jan 10 causes Jan 1
+      // to slide off on Jan 11 -> 6/9 = 66.7% < 70% => FAILED on the very next miss!
+      final today = DateTime(2026, 1, 10);
+      final quest = makeQuest(
+        createdAt: DateTime(2025, 12, 20),
+        windowDays: 10,
+        minThreshold: 0.70,
+      );
+      final logs = <QuestLog>[
+        for (var d = 1; d <= 7; d++) makeLog(quest.id, DateTime(2026, 1, d)),
+      ];
+
+      final report = engine.evaluateQuest(
+        quest: quest,
+        logs: logs,
+        freezes: const [],
+        now: today,
+      );
+
+      expect(report.status, ConsistencyStatus.atRisk);
+      expect(report.remainingMissBuffer, 0);
+      expect(report.bufferSummary, 'NEXT MISS FAILS');
+    });
+
+    test('weeklyTarget does not falsely fail 100%-compliant player on Day 1 of Week 2', () {
+      final quest = makeQuest(
+        createdAt: DateTime(2026, 1, 1),
+        scheduleType: QuestScheduleType.weeklyTarget,
+        weeklyTarget: 1,
+        windowDays: 14,
+        minThreshold: 0.70,
+        graceDays: 3,
+      );
+      final logs = [makeLog(quest.id, DateTime(2026, 1, 3))];
+
+      // Jan 9 morning = 8 elapsed days (1 full week + Day 1 of Week 2)
+      final report = engine.evaluateQuest(
+        quest: quest,
+        logs: logs,
+        freezes: const [],
+        now: DateTime(2026, 1, 9),
+      );
+
+      expect(report.status, ConsistencyStatus.optimal);
+      expect(report.score, greaterThanOrEqualTo(0.85));
+    });
+
+    test('1x/week weekday quest exits CALIBRATING after 3 total Sundays even in 14d window', () {
+      final sundayOnly = SystemDateUtils.weekdaysToMask([DateTime.sunday]);
+      final quest = makeQuest(
+        createdAt: DateTime(2026, 1, 1),
+        scheduleType: QuestScheduleType.weekdays,
+        weekdaysMask: sundayOnly,
+        windowDays: 14,
+        graceDays: 3,
+      );
+
+      // Sundays in Jan 2026: Jan 4, Jan 11, Jan 18. On Jan 20, 3 total Sundays elapsed.
+      final report = engine.evaluateQuest(
+        quest: quest,
+        logs: [
+          makeLog(quest.id, DateTime(2026, 1, 4)),
+          makeLog(quest.id, DateTime(2026, 1, 11)),
+          makeLog(quest.id, DateTime(2026, 1, 18)),
+        ],
+        freezes: const [],
+        now: DateTime(2026, 1, 20),
+      );
+
+      expect(report.status, ConsistencyStatus.optimal);
+      expect(report.evaluatedUnits, 3);
+    });
+
+    test('calibrating quests with 0 scheduled days do not inflate overallScore', () {
+      final qEvaluated = makeQuest(id: 'q_eval', createdAt: DateTime(2026, 1, 1));
+      final qBrandNew = makeQuest(id: 'q_new', createdAt: DateTime(2026, 1, 15));
+      final today = DateTime(2026, 1, 15);
+      final logs = [
+        for (var d = 2; d <= 11; d++) makeLog('q_eval', DateTime(2026, 1, d)),
+      ]; // 10/13 = 76.9%
+
+      final r1 = engine.evaluateQuest(
+        quest: qEvaluated,
+        logs: logs,
+        freezes: const [],
+        now: today,
+      );
+      final r2 = engine.evaluateQuest(
+        quest: qBrandNew,
+        logs: const [],
+        freezes: const [],
+        now: today,
+      );
+
+      final summary = engine.evaluateOverall(
+        activeQuests: [qEvaluated, qBrandNew],
+        reports: {'q_eval': r1, 'q_new': r2},
+        freezes: const [],
+        now: today,
+      );
+
+      expect(summary.overallPercent, r1.scorePercent);
     });
 
     test('buildHeatmap generates 84 cells with frozen and failed markers', () {

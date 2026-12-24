@@ -19,6 +19,7 @@ class TitlesSheet extends StatefulWidget {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (_) => TitlesSheet(controller: controller),
     );
   }
@@ -29,18 +30,33 @@ class TitlesSheet extends StatefulWidget {
 
 class _TitlesSheetState extends State<TitlesSheet> {
   final _titleController = TextEditingController();
-  final _descController = TextEditingController();
+  bool _submitting = false;
 
   @override
   void dispose() {
     _titleController.dispose();
-    _descController.dispose();
     super.dispose();
+  }
+
+  Future<void> _addCustomTitle() async {
+    if (_submitting) return;
+    final text = _titleController.text.trim();
+    if (text.isEmpty) return;
+    setState(() => _submitting = true);
+    try {
+      await widget.controller.createCustomTitle(text, '');
+      if (!mounted) return;
+      _titleController.clear();
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final hud = context.hud;
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
     return ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) {
@@ -54,7 +70,7 @@ class _TitlesSheetState extends State<TitlesSheet> {
           maxChildSize: 0.92,
           builder: (context, scrollController) {
             return Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+              padding: EdgeInsets.fromLTRB(20, 16, 20, 20 + bottomInset),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -65,6 +81,9 @@ class _TitlesSheetState extends State<TitlesSheet> {
                       Expanded(
                         child: TextField(
                           controller: _titleController,
+                          textCapitalization: TextCapitalization.words,
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _addCustomTitle(),
                           decoration: const InputDecoration(
                             hintText: 'Create a custom title (e.g. Night Coder)',
                             isDense: true,
@@ -73,15 +92,7 @@ class _TitlesSheetState extends State<TitlesSheet> {
                       ),
                       const SizedBox(width: 8),
                       FilledButton(
-                        onPressed: () async {
-                          if (_titleController.text.trim().isEmpty) return;
-                          await widget.controller.createCustomTitle(
-                            _titleController.text,
-                            _descController.text,
-                          );
-                          _titleController.clear();
-                          _descController.clear();
-                        },
+                        onPressed: _submitting ? null : _addCustomTitle,
                         child: const Text('ADD'),
                       ),
                     ],
@@ -99,6 +110,7 @@ class _TitlesSheetState extends State<TitlesSheet> {
                           accentColor:
                               isEquipped ? hud.primary : hud.borderMuted,
                           elevated: isEquipped,
+                          selected: isEquipped,
                           onTap: () => widget.controller.equipTitle(item.title),
                           child: Row(
                             children: [
@@ -139,17 +151,18 @@ class _TitlesSheetState extends State<TitlesSheet> {
                                   'EQUIPPED',
                                   style: TextStyle(
                                     color: hud.primary,
-                                    fontSize: 10.5,
+                                    fontSize: 11,
                                     fontWeight: FontWeight.w900,
                                     letterSpacing: 1.0,
                                   ),
-                                )
-                              else if (item.isCustom)
+                                ),
+                              if (item.isCustom)
                                 IconButton(
+                                  tooltip: 'Delete custom title ${item.title}',
                                   icon: Icon(
                                     Icons.delete_outline,
-                                    size: 18,
-                                    color: hud.danger,
+                                    size: 20,
+                                    color: hud.dangerText,
                                   ),
                                   onPressed: () =>
                                       widget.controller.deleteCustomTitle(item),

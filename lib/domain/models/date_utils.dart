@@ -2,7 +2,10 @@
 class SystemDateUtils {
   SystemDateUtils._();
 
-  static DateTime dateOnly(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
+  static DateTime dateOnly(DateTime dt) {
+    final local = dt.toLocal();
+    return DateTime(local.year, local.month, local.day);
+  }
 
   static String toDateKey(DateTime dt) {
     final y = dt.year.toString().padLeft(4, '0');

@@ -6,7 +6,7 @@ import '../../core/theme/system_theme.dart';
 import '../../core/widgets/system_frame.dart';
 import '../system_controller.dart';
 
-class PenaltyQuestDialog extends StatelessWidget {
+class PenaltyQuestDialog extends StatefulWidget {
   const PenaltyQuestDialog({
     super.key,
     required this.controller,
@@ -36,6 +36,13 @@ class PenaltyQuestDialog extends StatelessWidget {
   }
 
   @override
+  State<PenaltyQuestDialog> createState() => _PenaltyQuestDialogState();
+}
+
+class _PenaltyQuestDialogState extends State<PenaltyQuestDialog> {
+  bool _submitting = false;
+
+  @override
   Widget build(BuildContext context) {
     final hud = context.hud;
 
@@ -46,127 +53,143 @@ class PenaltyQuestDialog extends StatelessWidget {
         isAlert: true,
         elevated: true,
         padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.warning_amber_rounded, color: hud.danger, size: 24),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '[ ! ] PENALTY ZONE',
-                    style: TextStyle(
-                      color: hud.danger,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 2.0,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              quest.title,
-              style: TextStyle(
-                color: hud.textPrimary,
-                fontSize: 18,
-                fontWeight: FontWeight.w900,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Consistency fell to ${report.scorePercent}% (${report.completedCount}/${report.scheduledCount}) — below your ${report.thresholdPercent}% threshold. Your stats remain intact, and you have 3 recovery paths:',
-              style: TextStyle(
-                color: hud.textSecondary,
-                fontSize: 13,
-                height: 1.4,
-              ),
-            ),
-            const SizedBox(height: 14),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: hud.danger.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: hud.danger.withValues(alpha: 0.5)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
                 children: [
-                  Text(
-                    'PENALTY / RECOVERY CHALLENGE',
-                    style: TextStyle(
-                      color: hud.danger,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 1.3,
-                    ),
+                  Icon(
+                    Icons.warning_amber_rounded,
+                    color: hud.dangerText,
+                    size: 24,
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    quest.effectivePenaltyTitle,
-                    style: TextStyle(
-                      color: hud.textPrimary,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  if (quest.penaltyXp > 0) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      'REWARD: Clear FAILED status immediately + ${quest.penaltyXp} Bonus XP',
-                      style: TextStyle(
-                        color: hud.optimal,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        '[ ! ] PENALTY ZONE',
+                        semanticsLabel: 'Alert: Penalty Zone',
+                        style: TextStyle(
+                          color: hud.dangerText,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 1.8,
+                        ),
                       ),
                     ),
-                  ],
+                  ),
                 ],
               ),
-            ),
-            const SizedBox(height: 18),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                key: const Key('complete_penalty_btn'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: hud.danger,
-                  foregroundColor: Colors.white,
+              const SizedBox(height: 12),
+              Text(
+                widget.quest.title,
+                style: TextStyle(
+                  color: hud.textPrimary,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w900,
                 ),
-                onPressed: () async {
-                  Navigator.of(context).pop();
-                  await controller.completePenaltyQuest(quest);
-                },
-                child: const Text('COMPLETE PENALTY & RESTORE'),
               ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () async {
-                      Navigator.of(context).pop();
-                      await controller.resetQuestWindow(quest);
-                    },
+              const SizedBox(height: 6),
+              Text(
+                'Consistency fell to ${widget.report.scorePercent}% (${widget.report.completedCount}/${widget.report.scheduledCount}) — below your ${widget.report.thresholdPercent}% threshold. Your stats remain intact, and you have 3 recovery paths:',
+                style: TextStyle(
+                  color: hud.textSecondary,
+                  fontSize: 13,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: hud.canvas.withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: hud.danger.withValues(alpha: 0.65)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'PENALTY / RECOVERY CHALLENGE',
+                      style: TextStyle(
+                        color: hud.dangerText,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1.2,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      widget.quest.effectivePenaltyTitle,
+                      style: TextStyle(
+                        color: hud.textPrimary,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (widget.quest.penaltyXp > 0) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'REWARD: Clear FAILED status immediately + ${widget.quest.penaltyXp} Bonus XP',
+                        style: TextStyle(
+                          color: hud.optimal,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  key: const Key('complete_penalty_btn'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: hud.dangerSolid,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: _submitting
+                      ? null
+                      : () async {
+                          setState(() => _submitting = true);
+                          Navigator.of(context).pop();
+                          await widget.controller
+                              .completePenaltyQuest(widget.quest);
+                        },
+                  child: const Text('COMPLETE PENALTY & RESTORE'),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  OutlinedButton(
+                    onPressed: _submitting
+                        ? null
+                        : () async {
+                            setState(() => _submitting = true);
+                            Navigator.of(context).pop();
+                            await widget.controller
+                                .resetQuestWindow(widget.quest);
+                          },
                     child: const Text('RESET WINDOW'),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextButton(
+                  TextButton(
                     onPressed: () => Navigator.of(context).pop(),
                     child: const Text('RECOVER NATURALLY'),
                   ),
-                ),
-              ],
-            ),
-          ],
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
