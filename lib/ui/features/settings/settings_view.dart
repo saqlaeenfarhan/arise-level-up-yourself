@@ -1,0 +1,408 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../../data/services/sound_service.dart';
+import '../../../domain/models/player_profile.dart';
+import '../../core/theme/system_theme.dart';
+import '../../core/widgets/system_frame.dart';
+import '../status/titles_sheet.dart';
+import '../system_controller.dart';
+
+class SettingsView extends StatelessWidget {
+  const SettingsView({
+    super.key,
+    required this.controller,
+  });
+
+  final SystemController controller;
+
+  Future<void> _editPlayerName(BuildContext context) async {
+    final textController =
+        TextEditingController(text: controller.profile.playerName);
+    final updated = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('EDIT PLAYER NAME'),
+        content: TextField(
+          controller: textController,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Player Name'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('CANCEL'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(textController.text.trim()),
+            child: const Text('SAVE'),
+          ),
+        ],
+      ),
+    );
+    textController.dispose();
+    if (updated != null && updated.isNotEmpty) {
+      await controller
+          .updateProfile(controller.profile.copyWith(playerName: updated));
+    }
+  }
+
+  Future<void> _pickDailyReminderTime(BuildContext context) async {
+    final profile = controller.profile;
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(
+        hour: profile.reminderHour,
+        minute: profile.reminderMinute,
+      ),
+    );
+    if (picked != null) {
+      await controller.updateProfile(
+        profile.copyWith(
+          dailyReminderMinutes: picked.hour * 60 + picked.minute,
+        ),
+      );
+    }
+  }
+
+  Future<void> _exportBackup(BuildContext context) async {
+    try {
+      await controller.exportBackupAndShare();
+    } catch (_) {
+      // Fallback: copy backup JSON directly to clipboard.
+      final jsonText = await controller.generateBackupJson();
+      await Clipboard.setData(ClipboardData(text: jsonText));
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Backup JSON copied to clipboard.'),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _importBackup(BuildContext context) async {
+    try {
+      final imported = await controller.pickAndImportBackupFile();
+      if (imported && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('[SYSTEM] Backup restored successfully.'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Backup restore failed: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _confirmReset(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('RESET SYSTEM DATA?'),
+        content: const Text(
+          'This permanently erases all local stats, quests, logs, and bosses on this device. Export a JSON backup first if you want to keep your progress.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('CANCEL'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: context.hud.danger),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('ERASE ALL'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await controller.resetAllData();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hud = context.hud;
+
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final profile = controller.profile;
+
+        return Scaffold(
+          appBar: AppBar(title: const Text('SYSTEM')),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+            children: [
+              const SystemSectionHeader(title: 'Player Identity & HUD Theme'),
+              const SizedBox(height: 8),
+              SystemFrame(
+                child: Column(
+                  children: [
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.person_outline, color: hud.primary),
+                      title: const Text('Player Name'),
+                      subtitle: Text(profile.playerName),
+                      trailing: const Icon(Icons.edit_outlined, size: 18),
+                      onTap: () => _editPlayerName(context),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.military_tech_outlined,
+                          color: hud.secondary),
+                      title: const Text('Equipped Title'),
+                      subtitle: Text(profile.activeTitle),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () =>
+                          TitlesSheet.show(context, controller: controller),
+                    ),
+                    const Divider(height: 1),
+                    SwitchListTile(
+                      key: const Key('monarch_theme_switch'),
+                      contentPadding: EdgeInsets.zero,
+                      secondary: Icon(
+                        Icons.auto_awesome_rounded,
+                        color: profile.themeMode == HudThemeMode.monarch
+                            ? SystemHudPalette.monarch.primary
+                            : SystemHudPalette.cyan.primary,
+                      ),
+                      title: const Text('Shadow Monarch Violet HUD'),
+                      subtitle: Text(
+                        profile.themeMode == HudThemeMode.monarch
+                            ? 'Active: Shadow Monarch Violet'
+                            : 'Active: System Holographic Cyan',
+                      ),
+                      value: profile.themeMode == HudThemeMode.monarch,
+                      onChanged: (isMonarch) => controller.updateProfile(
+                        profile.copyWith(
+                          themeMode: isMonarch
+                              ? HudThemeMode.monarch
+                              : HudThemeMode.cyan,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 18),
+              const SystemSectionHeader(
+                title: 'Global Consistency Defaults (For New Quests)',
+              ),
+              const SizedBox(height: 8),
+              SystemFrame(
+                child: Column(
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Flexible(
+                          child: Text(
+                            'Default Rolling Window',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${profile.defaultWindowDays} days',
+                          style: TextStyle(
+                            color: hud.primary,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Slider(
+                      value: profile.defaultWindowDays.toDouble(),
+                      min: 7,
+                      max: 60,
+                      divisions: 53,
+                      onChanged: (v) => controller.updateProfile(
+                        profile.copyWith(defaultWindowDays: v.round()),
+                      ),
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Flexible(
+                          child: Text(
+                            'Default Failure Threshold',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${(profile.defaultThreshold * 100).round()}%',
+                          style: TextStyle(
+                            color: hud.danger,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Slider(
+                      value: profile.defaultThreshold,
+                      min: 0.40,
+                      max: 0.95,
+                      divisions: 11,
+                      onChanged: (v) => controller.updateProfile(
+                        profile.copyWith(defaultThreshold: v),
+                      ),
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Flexible(
+                          child: Text(
+                            'Default Ramp-Up Grace',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${profile.defaultGraceDays} days',
+                          style: TextStyle(
+                            color: hud.secondary,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Slider(
+                      value: profile.defaultGraceDays.toDouble(),
+                      min: 0,
+                      max: 10,
+                      divisions: 10,
+                      onChanged: (v) => controller.updateProfile(
+                        profile.copyWith(defaultGraceDays: v.round()),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 18),
+              const SystemSectionHeader(title: 'Notifications, Audio & Haptics'),
+              const SizedBox(height: 8),
+              SystemFrame(
+                child: Column(
+                  children: [
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      secondary: Icon(Icons.notifications_active_outlined,
+                          color: hud.primary),
+                      title: const Text('System Reminder Notifications'),
+                      subtitle: Text(
+                        profile.notificationsEnabled
+                            ? 'Daily briefing at ${TimeOfDay(hour: profile.reminderHour, minute: profile.reminderMinute).format(context)}'
+                            : 'Disabled',
+                      ),
+                      value: profile.notificationsEnabled,
+                      onChanged: (v) => controller.updateProfile(
+                        profile.copyWith(notificationsEnabled: v),
+                      ),
+                    ),
+                    if (profile.notificationsEnabled)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const SizedBox(width: 24),
+                        title: const Text('Daily Briefing Time'),
+                        trailing: TextButton(
+                          onPressed: () => _pickDailyReminderTime(context),
+                          child: Text(
+                            TimeOfDay(
+                              hour: profile.reminderHour,
+                              minute: profile.reminderMinute,
+                            ).format(context),
+                          ),
+                        ),
+                      ),
+                    const Divider(height: 1),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      secondary: Icon(Icons.volume_up_outlined,
+                          color: hud.secondary),
+                      title: const Text('Synthesized System Sound Effects'),
+                      subtitle: const Text('Level-up chime, quest complete & alerts'),
+                      value: profile.soundEnabled,
+                      onChanged: (v) async {
+                        await controller
+                            .updateProfile(profile.copyWith(soundEnabled: v));
+                        if (v) {
+                          await controller.soundService
+                              .play(SystemSoundCue.questComplete);
+                        }
+                      },
+                    ),
+                    const Divider(height: 1),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      secondary:
+                          Icon(Icons.vibration_rounded, color: hud.secondary),
+                      title: const Text('Haptic Feedback'),
+                      value: profile.hapticsEnabled,
+                      onChanged: (v) => controller.updateProfile(
+                        profile.copyWith(hapticsEnabled: v),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 18),
+              const SystemSectionHeader(title: 'Offline SQLite Backup & Restore'),
+              const SizedBox(height: 8),
+              SystemFrame(
+                child: Column(
+                  children: [
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.upload_file_rounded,
+                          color: hud.primary),
+                      title: const Text('Export JSON Backup'),
+                      subtitle: const Text(
+                        'Save or share a full snapshot of your stats, quests & history',
+                      ),
+                      onTap: () => _exportBackup(context),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.download_rounded, color: hud.optimal),
+                      title: const Text('Import JSON Backup'),
+                      subtitle: const Text(
+                        'Restore a previously exported arise_backup.json file',
+                      ),
+                      onTap: () => _importBackup(context),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.delete_forever_outlined,
+                          color: hud.danger),
+                      title: Text(
+                        'Reset All Local Data',
+                        style: TextStyle(color: hud.danger),
+                      ),
+                      subtitle: const Text('Return to the Awakening sequence'),
+                      onTap: () => _confirmReset(context),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
