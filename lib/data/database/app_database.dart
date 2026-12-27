@@ -6,7 +6,7 @@ class AppDatabase {
 
   final Database db;
 
-  static const int _schemaVersion = 2;
+  static const int _schemaVersion = 3;
   static const String _dbName = 'arise_system.db';
 
   static Future<AppDatabase> open({
@@ -45,6 +45,11 @@ class AppDatabase {
               'CREATE INDEX IF NOT EXISTS idx_boss_steps_boss ON boss_steps(boss_id)',
             );
           }
+          if (oldVersion < 3) {
+            await db.execute(
+              'ALTER TABLE player_profile ADD COLUMN last_daily_bonus_date TEXT',
+            );
+          }
         },
       ),
     );
@@ -67,6 +72,7 @@ class AppDatabase {
         daily_reminder_minutes INTEGER NOT NULL,
         onboarding_completed INTEGER NOT NULL,
         bonus_xp INTEGER NOT NULL DEFAULT 0,
+        last_daily_bonus_date TEXT,
         created_at TEXT NOT NULL
       )
     ''');

@@ -44,6 +44,38 @@ class _StatEditorSheetState extends State<StatEditorSheet> {
   final _formKey = GlobalKey<FormState>();
   bool _submitting = false;
 
+  static const List<_StatPreset> _presets = [
+    _StatPreset('Coding', 'COD', 'code', 0xFF00E5FF),
+    _StatPreset('Strength', 'STR', 'fitness', 0xFFFF6B8B),
+    _StatPreset('Fitness', 'FIT', 'run', 0xFF00F5A0),
+    _StatPreset('Reading', 'INT', 'book', 0xFFC084FC),
+    _StatPreset('Focus', 'FOC', 'bolt', 0xFFFFB020),
+    _StatPreset('Mind', 'MND', 'brain', 0xFF38BDF8),
+    _StatPreset('Finance', 'FIN', 'finance', 0xFF2DD4BF),
+    _StatPreset('Music', 'MUS', 'music', 0xFFFB7185),
+  ];
+
+  void _applyPreset(_StatPreset preset) {
+    setState(() {
+      _nameController.text = preset.name;
+      _codeController.text = preset.code;
+      _iconKey = preset.iconKey;
+      _colorHex = preset.colorHex;
+    });
+  }
+
+  Future<void> _toggleArchive() async {
+    final stat = widget.existingStat;
+    if (stat == null || _submitting) return;
+    setState(() => _submitting = true);
+    try {
+      await widget.controller.toggleArchiveStat(stat);
+      if (mounted) Navigator.of(context).pop();
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -140,13 +172,76 @@ class _StatEditorSheetState extends State<StatEditorSheet> {
                     ? 'Create Custom Stat'
                     : 'Edit Custom Stat',
                 trailing: widget.existingStat != null
-                    ? IconButton(
-                        icon: Icon(Icons.delete_outline, color: hud.dangerText),
-                        onPressed: _submitting ? null : _delete,
-                        tooltip: 'Delete stat',
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            key: const Key('archive_stat_btn'),
+                            icon: Icon(
+                              widget.existingStat!.isArchived
+                                  ? Icons.unarchive_outlined
+                                  : Icons.archive_outlined,
+                              color: hud.secondary,
+                            ),
+                            onPressed: _submitting ? null : _toggleArchive,
+                            tooltip: widget.existingStat!.isArchived
+                                ? 'Restore stat'
+                                : 'Archive stat',
+                          ),
+                          IconButton(
+                            icon: Icon(
+                              Icons.delete_outline,
+                              color: hud.dangerText,
+                            ),
+                            onPressed: _submitting ? null : _delete,
+                            tooltip: 'Delete stat',
+                          ),
+                        ],
                       )
                     : null,
               ),
+              if (widget.existingStat == null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  'QUICK PRESETS',
+                  style: TextStyle(
+                    color: hud.textSecondary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: _presets.map((preset) {
+                      final color = Color(preset.colorHex);
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ActionChip(
+                          key: Key('stat_preset_${preset.name}'),
+                          avatar: Icon(
+                            StatVisualCatalog.iconFor(preset.iconKey),
+                            size: 16,
+                            color: color,
+                          ),
+                          label: Text(
+                            preset.name,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          onPressed: _submitting
+                              ? null
+                              : () => _applyPreset(preset),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               Row(
                 children: [
@@ -325,4 +420,13 @@ class _StatEditorSheetState extends State<StatEditorSheet> {
       ),
     );
   }
+}
+
+class _StatPreset {
+  const _StatPreset(this.name, this.code, this.iconKey, this.colorHex);
+
+  final String name;
+  final String code;
+  final String iconKey;
+  final int colorHex;
 }

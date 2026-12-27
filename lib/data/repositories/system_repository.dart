@@ -38,7 +38,7 @@ class SystemRepository {
   SystemRepository(this._database);
 
   static const int maxXpCap = 10000000;
-  static const int currentBackupSchemaVersion = 2;
+  static const int currentBackupSchemaVersion = 3;
 
   final AppDatabase _database;
 
@@ -143,6 +143,19 @@ class SystemRepository {
     await _db.delete('custom_stats', where: 'id = ?', whereArgs: [statId]);
   }
 
+  Future<void> updateStatSortOrders(List<String> orderedIds) async {
+    await _db.transaction((txn) async {
+      for (var i = 0; i < orderedIds.length; i++) {
+        await txn.update(
+          'custom_stats',
+          {'sort_order': i},
+          where: 'id = ?',
+          whereArgs: [orderedIds[i]],
+        );
+      }
+    });
+  }
+
   Future<List<Quest>> _getQuests(DatabaseExecutor exec) async {
     final questRows = await exec.query(
       'quests',
@@ -188,6 +201,19 @@ class SystemRepository {
 
   Future<void> deleteQuest(String questId) async {
     await _db.delete('quests', where: 'id = ?', whereArgs: [questId]);
+  }
+
+  Future<void> updateQuestSortOrders(List<String> orderedIds) async {
+    await _db.transaction((txn) async {
+      for (var i = 0; i < orderedIds.length; i++) {
+        await txn.update(
+          'quests',
+          {'sort_order': i},
+          where: 'id = ?',
+          whereArgs: [orderedIds[i]],
+        );
+      }
+    });
   }
 
   Future<List<QuestLog>> _getAllQuestLogs(DatabaseExecutor exec) async {

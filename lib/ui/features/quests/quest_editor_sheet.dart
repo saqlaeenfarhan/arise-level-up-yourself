@@ -58,6 +58,75 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
   String? _scheduleError;
   bool _submitting = false;
 
+  static const List<_QuestPreset> _presets = [
+    _QuestPreset(
+      label: 'Deep Work 45m',
+      title: 'Deep Work Session',
+      trackingType: QuestTrackingType.timer,
+      targetValue: 45,
+      unitLabel: 'min',
+    ),
+    _QuestPreset(
+      label: '50 Push-Ups',
+      title: '50 Push-Ups',
+      trackingType: QuestTrackingType.counter,
+      targetValue: 50,
+      unitLabel: 'reps',
+    ),
+    _QuestPreset(
+      label: 'Read 15 Pages',
+      title: 'Read 15 Pages',
+      trackingType: QuestTrackingType.counter,
+      targetValue: 15,
+      unitLabel: 'pages',
+    ),
+    _QuestPreset(
+      label: 'Walk 30m',
+      title: '30-Minute Walk',
+      trackingType: QuestTrackingType.timer,
+      targetValue: 30,
+      unitLabel: 'min',
+    ),
+    _QuestPreset(
+      label: 'Hydrate',
+      title: 'Hit Daily Hydration Goal',
+      trackingType: QuestTrackingType.check,
+      targetValue: 1,
+      unitLabel: '',
+    ),
+  ];
+
+  bool get _hasCustomConsistencyRules {
+    final q = widget.existingQuest;
+    if (q == null) return false;
+    final profile = widget.controller.profile;
+    return q.windowDays != profile.defaultWindowDays ||
+        (q.minThreshold - profile.defaultThreshold).abs() > 0.005 ||
+        q.graceDays != profile.defaultGraceDays ||
+        q.penaltyTitle.trim().isNotEmpty;
+  }
+
+  void _applyPreset(_QuestPreset preset) {
+    setState(() {
+      _titleController.text = preset.title;
+      _trackingType = preset.trackingType;
+      _targetController.text = preset.targetValue.toString();
+      _unitController.text = preset.unitLabel;
+    });
+  }
+
+  Future<void> _toggleArchive() async {
+    final q = widget.existingQuest;
+    if (q == null || _submitting) return;
+    setState(() => _submitting = true);
+    try {
+      await widget.controller.toggleArchiveQuest(q);
+      if (mounted) Navigator.of(context).pop();
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -226,14 +295,62 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
                       ? 'Create Recurring Quest'
                       : 'Edit Quest',
                   trailing: widget.existingQuest != null
-                      ? IconButton(
-                          tooltip: 'Delete quest',
-                          icon:
-                              Icon(Icons.delete_outline, color: hud.dangerText),
-                          onPressed: _submitting ? null : _delete,
+                      ? Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              key: const Key('archive_quest_btn'),
+                              tooltip: widget.existingQuest!.isArchived
+                                  ? 'Restore quest'
+                                  : 'Archive / Pause quest',
+                              icon: Icon(
+                                widget.existingQuest!.isArchived
+                                    ? Icons.unarchive_outlined
+                                    : Icons.archive_outlined,
+                                color: hud.secondary,
+                              ),
+                              onPressed: _submitting ? null : _toggleArchive,
+                            ),
+                            IconButton(
+                              tooltip: 'Delete quest',
+                              icon: Icon(
+                                Icons.delete_outline,
+                                color: hud.dangerText,
+                              ),
+                              onPressed: _submitting ? null : _delete,
+                            ),
+                          ],
                         )
                       : null,
                 ),
+                if (widget.existingQuest == null) ...[
+                  const SizedBox(height: 12),
+                  const _SubLabel('QUICK PRESETS'),
+                  const SizedBox(height: 6),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: _presets.map((preset) {
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ActionChip(
+                            key: Key('quest_preset_${preset.label}'),
+                            label: Text(
+                              preset.label,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            onPressed: _submitting
+                                ? null
+                                : () => _applyPreset(preset),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 14),
                 TextFormField(
                   key: const Key('quest_title_input'),
@@ -548,115 +665,166 @@ class _QuestEditorSheetState extends State<QuestEditorSheet> {
                   }),
 
                 const SizedBox(height: 18),
-                const _SubLabel('ROLLING CONSISTENCY RULES'),
-                const SizedBox(height: 6),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        'Rolling Window',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: hud.textSecondary, fontSize: 13),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '$_windowDays days',
-                      style: TextStyle(
-                        color: hud.primary,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ],
-                ),
-                Semantics(
-                  label: 'Rolling window days',
-                  child: Slider(
-                    value: _windowDays.toDouble(),
-                    min: 7,
-                    max: 60,
-                    divisions: 53,
-                    label: '$_windowDays days',
-                    semanticFormatterCallback: (v) => '${v.round()} days',
-                    onChanged: (v) => setState(() => _windowDays = v.round()),
+                Container(
+                  decoration: BoxDecoration(
+                    color: hud.surfaceElevated,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: hud.borderInteractive),
                   ),
-                ),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        'Failure Threshold (Below = FAILED)',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: hud.textSecondary, fontSize: 13),
-                      ),
+                  child: Theme(
+                    data: Theme.of(context).copyWith(
+                      dividerColor: Colors.transparent,
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '${(_minThreshold * 100).round()}%',
-                      style: TextStyle(
-                        color: hud.dangerText,
-                        fontWeight: FontWeight.w800,
+                    child: ExpansionTile(
+                      key: const Key('consistency_rules_tile'),
+                      initiallyExpanded: _hasCustomConsistencyRules,
+                      tilePadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 2,
                       ),
-                    ),
-                  ],
-                ),
-                Semantics(
-                  label: 'Failure threshold percentage',
-                  child: Slider(
-                    value: _minThreshold,
-                    min: 0.40,
-                    max: 0.95,
-                    divisions: 11,
-                    label: '${(_minThreshold * 100).round()}%',
-                    semanticFormatterCallback: (v) => '${(v * 100).round()}%',
-                    onChanged: (v) => setState(() => _minThreshold = v),
-                  ),
-                ),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        'Ramp-Up Grace Days',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: hud.textSecondary, fontSize: 13),
+                      childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                      iconColor: hud.primary,
+                      collapsedIconColor: hud.textSecondary,
+                      title: Text(
+                        'Consistency & Penalty Rules',
+                        style: TextStyle(
+                          color: hud.textPrimary,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '$_graceDays days',
-                      style: TextStyle(
-                        color: hud.secondary,
-                        fontWeight: FontWeight.w800,
+                      subtitle: Text(
+                        '${_windowDays}d window · ${(_minThreshold * 100).round()}% min · ${_graceDays}d grace',
+                        style: TextStyle(
+                          color: hud.textSecondary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                'Rolling Window',
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: hud.textSecondary,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '$_windowDays days',
+                              style: TextStyle(
+                                color: hud.primary,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Semantics(
+                          label: 'Rolling window days',
+                          child: Slider(
+                            value: _windowDays.toDouble(),
+                            min: 7,
+                            max: 60,
+                            divisions: 53,
+                            label: '$_windowDays days',
+                            semanticFormatterCallback: (v) =>
+                                '${v.round()} days',
+                            onChanged: (v) =>
+                                setState(() => _windowDays = v.round()),
+                          ),
+                        ),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                'Failure Threshold (Below = FAILED)',
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: hud.textSecondary,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '${(_minThreshold * 100).round()}%',
+                              style: TextStyle(
+                                color: hud.dangerText,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Semantics(
+                          label: 'Failure threshold percentage',
+                          child: Slider(
+                            value: _minThreshold,
+                            min: 0.40,
+                            max: 0.95,
+                            divisions: 11,
+                            label: '${(_minThreshold * 100).round()}%',
+                            semanticFormatterCallback: (v) =>
+                                '${(v * 100).round()}%',
+                            onChanged: (v) =>
+                                setState(() => _minThreshold = v),
+                          ),
+                        ),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                'Ramp-Up Grace Days',
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: hud.textSecondary,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '$_graceDays days',
+                              style: TextStyle(
+                                color: hud.secondary,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Semantics(
+                          label: 'Ramp-up grace days',
+                          child: Slider(
+                            value: _graceDays.toDouble(),
+                            min: 0,
+                            max: 10,
+                            divisions: 10,
+                            label: '$_graceDays days',
+                            semanticFormatterCallback: (v) =>
+                                '${v.round()} days',
+                            onChanged: (v) =>
+                                setState(() => _graceDays = v.round()),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextFormField(
+                          controller: _penaltyController,
+                          textInputAction: TextInputAction.done,
+                          decoration: const InputDecoration(
+                            labelText: 'Custom Penalty Challenge (optional)',
+                            hintText:
+                                'Leave blank for automatic recovery task',
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-                Semantics(
-                  label: 'Ramp-up grace days',
-                  child: Slider(
-                    value: _graceDays.toDouble(),
-                    min: 0,
-                    max: 10,
-                    divisions: 10,
-                    label: '$_graceDays days',
-                    semanticFormatterCallback: (v) => '${v.round()} days',
-                    onChanged: (v) => setState(() => _graceDays = v.round()),
-                  ),
-                ),
-
-                const SizedBox(height: 14),
-                const _SubLabel('PENALTY / RECOVERY QUEST (OPTIONAL)'),
-                const SizedBox(height: 8),
-                TextFormField(
-                  controller: _penaltyController,
-                  textInputAction: TextInputAction.done,
-                  decoration: const InputDecoration(
-                    labelText: 'Custom Penalty Challenge',
-                    hintText:
-                        'Leave blank for automatic Solo Leveling recovery task',
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -723,4 +891,20 @@ class _SubLabel extends StatelessWidget {
       ),
     );
   }
+}
+
+class _QuestPreset {
+  const _QuestPreset({
+    required this.label,
+    required this.title,
+    required this.trackingType,
+    required this.targetValue,
+    required this.unitLabel,
+  });
+
+  final String label;
+  final String title;
+  final QuestTrackingType trackingType;
+  final int targetValue;
+  final String unitLabel;
 }

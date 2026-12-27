@@ -21,6 +21,7 @@ class PlayerProfile {
     required this.dailyReminderMinutes,
     required this.onboardingCompleted,
     required this.bonusXp,
+    this.lastDailyBonusDate,
     required this.createdAt,
   });
 
@@ -38,6 +39,7 @@ class PlayerProfile {
       dailyReminderMinutes: 20 * 60, // 8:00 PM
       onboardingCompleted: false,
       bonusXp: 0,
+      lastDailyBonusDate: null,
       createdAt: now ?? DateTime.now(),
     );
   }
@@ -56,8 +58,11 @@ class PlayerProfile {
   final int dailyReminderMinutes;
   final bool onboardingCompleted;
 
-  /// Extra XP from penalty recoveries or bonus system events.
+  /// Extra XP from penalty recoveries or daily clear bonuses.
   final int bonusXp;
+
+  /// `YYYY-MM-DD` date key when the "All Daily Quests Cleared" bonus was last claimed.
+  final String? lastDailyBonusDate;
   final DateTime createdAt;
 
   int get reminderHour => dailyReminderMinutes ~/ 60;
@@ -76,6 +81,8 @@ class PlayerProfile {
     int? dailyReminderMinutes,
     bool? onboardingCompleted,
     int? bonusXp,
+    String? lastDailyBonusDate,
+    bool clearLastDailyBonusDate = false,
     DateTime? createdAt,
   }) {
     return PlayerProfile(
@@ -91,6 +98,9 @@ class PlayerProfile {
       dailyReminderMinutes: dailyReminderMinutes ?? this.dailyReminderMinutes,
       onboardingCompleted: onboardingCompleted ?? this.onboardingCompleted,
       bonusXp: bonusXp ?? this.bonusXp,
+      lastDailyBonusDate: clearLastDailyBonusDate
+          ? null
+          : (lastDailyBonusDate ?? this.lastDailyBonusDate),
       createdAt: createdAt ?? this.createdAt,
     );
   }
@@ -110,6 +120,7 @@ class PlayerProfile {
       'daily_reminder_minutes': dailyReminderMinutes,
       'onboarding_completed': onboardingCompleted ? 1 : 0,
       'bonus_xp': bonusXp,
+      'last_daily_bonus_date': lastDailyBonusDate,
       'created_at': createdAt.toIso8601String(),
     };
   }
@@ -129,6 +140,7 @@ class PlayerProfile {
           (map['daily_reminder_minutes'] as num?)?.toInt() ?? 1200,
       onboardingCompleted: (map['onboarding_completed'] as num?)?.toInt() == 1,
       bonusXp: (map['bonus_xp'] as num?)?.toInt() ?? 0,
+      lastDailyBonusDate: map['last_daily_bonus_date'] as String?,
       createdAt: DateTime.tryParse((map['created_at'] as String?) ?? '') ??
           DateTime.now(),
     );

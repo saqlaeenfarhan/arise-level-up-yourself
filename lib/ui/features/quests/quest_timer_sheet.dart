@@ -14,15 +14,18 @@ class QuestTimerSheet extends StatefulWidget {
     super.key,
     required this.controller,
     required this.quest,
+    this.dateKey,
   });
 
   final SystemController controller;
   final Quest quest;
+  final String? dateKey;
 
   static Future<void> show(
     BuildContext context, {
     required SystemController controller,
     required Quest quest,
+    String? dateKey,
   }) {
     return showModalBottomSheet<void>(
       context: context,
@@ -31,6 +34,7 @@ class QuestTimerSheet extends StatefulWidget {
       builder: (_) => QuestTimerSheet(
         controller: controller,
         quest: quest,
+        dateKey: dateKey,
       ),
     );
   }
@@ -50,12 +54,18 @@ class _QuestTimerSheetState extends State<QuestTimerSheet> {
   String? _manualError;
   final TextEditingController _manualController = TextEditingController();
 
+  String get _effectiveDateKey => widget.dateKey ?? widget.controller.todayKey;
+
+  bool get _isYesterday => _effectiveDateKey == widget.controller.yesterdayKey;
+
   @override
   void initState() {
     super.initState();
-    _openedDateKey = widget.controller.todayKey;
-    _baseLoggedMinutes =
-        widget.controller.todayLogForQuest(widget.quest.id)?.progressValue ?? 0;
+    _openedDateKey = _effectiveDateKey;
+    _baseLoggedMinutes = widget.controller
+            .logForQuestOnDate(widget.quest.id, _effectiveDateKey)
+            ?.progressValue ??
+        0;
   }
 
   @override
@@ -72,8 +82,8 @@ class _QuestTimerSheetState extends State<QuestTimerSheet> {
   }
 
   int get _effectiveBaseMinutes {
-    // Guard against stale baseline if the timer stayed open past midnight.
-    if (widget.controller.todayKey != _openedDateKey) {
+    // Guard against stale baseline if a "Today" timer stayed open past midnight.
+    if (widget.dateKey == null && widget.controller.todayKey != _openedDateKey) {
       return widget.controller
               .todayLogForQuest(widget.quest.id)
               ?.progressValue ??
@@ -114,8 +124,11 @@ class _QuestTimerSheetState extends State<QuestTimerSheet> {
     });
     _ticker?.cancel();
     try {
-      await widget.controller
-          .updateQuestProgress(widget.quest, minutes.clamp(0, 999999));
+      await widget.controller.updateQuestProgress(
+        widget.quest,
+        minutes.clamp(0, 999999),
+        dateKey: widget.dateKey,
+      );
       if (mounted) Navigator.of(context).pop();
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -174,6 +187,27 @@ class _QuestTimerSheetState extends State<QuestTimerSheet> {
                 fontWeight: FontWeight.w900,
               ),
             ),
+            if (_isYesterday) ...[
+              const SizedBox(height: 6),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: hud.atRisk.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: hud.atRisk.withValues(alpha: 0.65)),
+                ),
+                child: Text(
+                  'YESTERDAY GRACE LOG · $_effectiveDateKey',
+                  style: TextStyle(
+                    color: hud.atRisk,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.0,
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 18),
             Semantics(
               label:
@@ -298,7 +332,9 @@ class _QuestTimerSheetState extends State<QuestTimerSheet> {
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     onSubmitted: (_) => _submitManual(),
                     decoration: InputDecoration(
-                      hintText: 'Set exact total minutes today',
+                      hintText: _isYesterday
+                          ? 'Set exact minutes for yesterday'
+                          : 'Set exact total minutes today',
                       errorText: _manualError,
                       isDense: true,
                     ),

@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../../data/repositories/system_repository.dart';
 import '../../data/services/backup_service.dart';
 import '../../data/services/haptic_service.dart';
+import '../../data/services/home_widget_sync_service.dart';
 import '../../data/services/notification_service.dart';
 import '../../data/services/sound_service.dart';
 import '../../domain/engines/consistency_engine.dart';
@@ -32,6 +33,7 @@ class SystemController extends ChangeNotifier {
     required HapticService hapticService,
     required NotificationService notificationService,
     required BackupService backupService,
+    HomeWidgetSyncService? homeWidgetSyncService,
     DateTime Function()? clock,
   })  : _repository = repository,
         _consistencyEngine = consistencyEngine,
@@ -40,7 +42,11 @@ class SystemController extends ChangeNotifier {
         _hapticService = hapticService,
         _notificationService = notificationService,
         _backupService = backupService,
+        _homeWidgetSyncService =
+            homeWidgetSyncService ?? HomeWidgetSyncService(),
         _clock = clock ?? DateTime.now;
+
+  static const int dailyClearBonusXp = 25;
 
   final SystemRepository _repository;
   final ConsistencyEngine _consistencyEngine;
@@ -49,6 +55,7 @@ class SystemController extends ChangeNotifier {
   final HapticService _hapticService;
   final NotificationService _notificationService;
   final BackupService _backupService;
+  final HomeWidgetSyncService _homeWidgetSyncService;
   final DateTime Function() _clock;
   final Uuid _uuid = const Uuid();
 
@@ -67,11 +74,15 @@ class SystemController extends ChangeNotifier {
   List<CustomStat> get stats => _stats;
   List<CustomStat> get activeStats =>
       _stats.where((s) => !s.isArchived).toList(growable: false);
+  List<CustomStat> get archivedStats =>
+      _stats.where((s) => s.isArchived).toList(growable: false);
 
   List<Quest> _quests = const [];
   List<Quest> get quests => _quests;
   List<Quest> get activeQuests =>
       _quests.where((q) => !q.isArchived).toList(growable: false);
+  List<Quest> get archivedQuests =>
+      _quests.where((q) => q.isArchived).toList(growable: false);
 
   List<QuestLog> _logs = const [];
   List<QuestLog> get logs => _logs;
@@ -116,6 +127,11 @@ class SystemController extends ChangeNotifier {
 
   DateTime get now => _clock();
   String get todayKey => SystemDateUtils.toDateKey(now);
+  String get yesterdayKey => SystemDateUtils.toDateKey(
+        SystemDateUtils.addDays(SystemDateUtils.dateOnly(now), -1),
+      );
+
+  bool get dailyBonusClaimedToday => _profile.lastDailyBonusDate == todayKey;
 
   int get totalPlayerXp => _progressionEngine.computeTotalPlayerXp(
         stats: _stats,
@@ -164,6 +180,16 @@ class SystemController extends ChangeNotifier {
   }
 
   QuestLog? todayLogForQuest(String questId) => _todayLogsByQuest[questId];
+
+  QuestLog? logForQuestOnDate(String questId, String dateKey) {
+    if (dateKey == todayKey) return _todayLogsByQuest[questId];
+    for (final log in _logs) {
+      if (log.questId == questId && log.dateKey == dateKey) {
+        return log;
+      }
+    }
+    return null;
+  }
 
   QuestConsistencyReport? reportForQuest(String questId) =>
       _questReports[questId];
@@ -225,6 +251,30 @@ class SystemController extends ChangeNotifier {
         await _notificationService.cancelAll();
       }
     }
+
+    await _syncHomeWidget();
+  }
+
+  Future<void> _syncHomeWidget() async {
+    final scheduledToday = activeQuests.where((q) {
+      final r = _questReports[q.id];
+      return r != null && r.isScheduledToday;
+    }).toList();
+    final completedToday = scheduledToday
+        .where((q) => _questReports[q.id]?.isCompletedToday == true)
+        .length;
+
+    await _homeWidgetSyncService.syncHud(
+      playerName: _profile.playerName,
+      playerLevel: playerLevel.level,
+      playerRank: playerRank.label,
+      overallConsistencyPercent: _overallConsistency.overallPercent,
+      completedToday: completedToday,
+      totalScheduledToday: scheduledToday.length,
+      failedCount: _overallConsistency.failedCount,
+      isFrozenToday: _overallConsistency.isCurrentlyFrozen,
+      isMonarchTheme: _profile.themeMode == HudThemeMode.monarch,
+    );
   }
 
   void _recomputeDerived() {
@@ -550,6 +600,33 @@ class SystemController extends ChangeNotifier {
     _safeNotify();
   }
 
+  Future<void> toggleArchiveStat(CustomStat stat) async {
+    await _repository.upsertStat(stat.copyWith(isArchived: !stat.isArchived));
+    await _reloadState();
+    await _hapticService.light();
+    _safeNotify();
+  }
+
+  Future<void> reorderActiveStats(int oldIndex, int newIndex) async {
+    final current = List<CustomStat>.from(activeStats);
+    if (oldIndex < 0 || oldIndex >= current.length) return;
+    var target = newIndex;
+    if (target > oldIndex) target -= 1;
+    target = target.clamp(0, current.length - 1);
+    if (oldIndex == target) return;
+
+    final moved = current.removeAt(oldIndex);
+    current.insert(target, moved);
+    final orderedIds = [
+      ...current.map((s) => s.id),
+      ...archivedStats.map((s) => s.id),
+    ];
+    await _repository.updateStatSortOrders(orderedIds);
+    await _reloadState();
+    await _hapticService.selection();
+    _safeNotify();
+  }
+
   // ---------------------------------------------------------------------------
   // Quests CRUD & Daily Logging
   // ---------------------------------------------------------------------------
@@ -650,28 +727,73 @@ class SystemController extends ChangeNotifier {
     _safeNotify();
   }
 
-  Future<void> toggleCheckQuest(Quest quest) async {
-    final existing = todayLogForQuest(quest.id);
-    final nextDone = !(existing?.isCompleted ?? false);
-    await updateQuestProgress(quest, nextDone ? quest.targetValue : 0);
+  Future<void> toggleArchiveQuest(Quest quest) async {
+    await _repository.upsertQuest(
+      quest.copyWith(isArchived: !quest.isArchived),
+    );
+    await _reloadState(syncNotifications: true);
+    await _hapticService.light();
+    _safeNotify();
   }
 
-  Future<void> incrementQuestProgress(Quest quest, int delta) async {
-    final existing = todayLogForQuest(quest.id);
+  Future<void> reorderActiveQuests(int oldIndex, int newIndex) async {
+    final current = List<Quest>.from(activeQuests);
+    if (oldIndex < 0 || oldIndex >= current.length) return;
+    var target = newIndex;
+    if (target > oldIndex) target -= 1;
+    target = target.clamp(0, current.length - 1);
+    if (oldIndex == target) return;
+
+    final moved = current.removeAt(oldIndex);
+    current.insert(target, moved);
+    final orderedIds = [
+      ...current.map((q) => q.id),
+      ...archivedQuests.map((q) => q.id),
+    ];
+    await _repository.updateQuestSortOrders(orderedIds);
+    await _reloadState();
+    await _hapticService.selection();
+    _safeNotify();
+  }
+
+  Future<void> toggleCheckQuest(Quest quest, {String? dateKey}) async {
+    final effectiveKey = dateKey ?? todayKey;
+    final existing = logForQuestOnDate(quest.id, effectiveKey);
+    final nextDone = !(existing?.isCompleted ?? false);
+    await updateQuestProgress(
+      quest,
+      nextDone ? quest.targetValue : 0,
+      dateKey: effectiveKey,
+    );
+  }
+
+  Future<void> incrementQuestProgress(
+    Quest quest,
+    int delta, {
+    String? dateKey,
+  }) async {
+    final effectiveKey = dateKey ?? todayKey;
+    final existing = logForQuestOnDate(quest.id, effectiveKey);
     final current = existing?.progressValue ?? 0;
     final next = (current + delta).clamp(0, 999999);
-    await updateQuestProgress(quest, next);
+    await updateQuestProgress(quest, next, dateKey: effectiveKey);
   }
 
-  Future<void> updateQuestProgress(Quest quest, int newProgress) async {
-    if (!_inFlightQuestIds.add(quest.id)) return;
+  Future<void> updateQuestProgress(
+    Quest quest,
+    int newProgress, {
+    String? dateKey,
+  }) async {
+    final effectiveKey = dateKey ?? todayKey;
+    final lockKey = '${quest.id}|$effectiveKey';
+    if (!_inFlightQuestIds.add(lockKey)) return;
     try {
       final freshQuest =
           _quests.where((q) => q.id == quest.id).firstOrNull ?? quest;
       final prevLevel = playerLevel.level;
       final prevRank = playerRank;
       final clamped = newProgress.clamp(0, 999999);
-      final existing = todayLogForQuest(freshQuest.id);
+      final existing = logForQuestOnDate(freshQuest.id, effectiveKey);
       final wasCompleted = existing?.isCompleted ?? false;
       final isNowCompleted = clamped >= freshQuest.targetValue;
 
@@ -720,7 +842,7 @@ class SystemController extends ChangeNotifier {
       final log = QuestLog(
         id: existing?.id ?? _uuid.v4(),
         questId: freshQuest.id,
-        dateKey: todayKey,
+        dateKey: effectiveKey,
         progressValue: clamped,
         isCompleted: isNowCompleted,
         xpAwarded: xpAwarded,
@@ -741,9 +863,14 @@ class SystemController extends ChangeNotifier {
 
       if (!wasCompleted && isNowCompleted) {
         await _hapticService.medium();
-        await _checkLevelAndRankUp(prevLevel, prevRank);
-        if (playerLevel.level == prevLevel) {
-          await _soundService.play(SystemSoundCue.questComplete);
+        final awardedDailyBonus = effectiveKey == todayKey
+            ? await _maybeAwardDailyClearBonus(prevLevel, prevRank)
+            : false;
+        if (!awardedDailyBonus) {
+          await _checkLevelAndRankUp(prevLevel, prevRank);
+          if (playerLevel.level == prevLevel) {
+            await _soundService.play(SystemSoundCue.questComplete);
+          }
         }
       } else {
         await _hapticService.light();
@@ -751,8 +878,53 @@ class SystemController extends ChangeNotifier {
 
       _safeNotify();
     } finally {
-      _inFlightQuestIds.remove(quest.id);
+      _inFlightQuestIds.remove(lockKey);
     }
+  }
+
+  Future<bool> _maybeAwardDailyClearBonus(
+    int prevLevel,
+    PlayerRank prevRank,
+  ) async {
+    if (_profile.lastDailyBonusDate == todayKey) return false;
+    final scheduledToday = activeQuests.where((q) {
+      final r = _questReports[q.id];
+      return r != null && r.isScheduledToday;
+    }).toList();
+    if (scheduledToday.isEmpty) return false;
+
+    final allCleared = scheduledToday.every(
+      (q) => _questReports[q.id]?.isCompletedToday == true,
+    );
+    if (!allCleared) return false;
+
+    await _repository.saveProfile(
+      _profile.copyWith(
+        bonusXp: (_profile.bonusXp + dailyClearBonusXp)
+            .clamp(0, SystemRepository.maxXpCap),
+        lastDailyBonusDate: todayKey,
+      ),
+    );
+    await _reloadState(checkTitles: true, syncNotifications: false);
+
+    _enqueuePopup(
+      SystemPopupEvent(
+        header: 'DAILY QUEST COMPLETE',
+        title: 'ALL DAILY QUESTS CLEARED',
+        message:
+            'Every scheduled quest for today is complete, ${_profile.playerName}. Your System consistency bonus has been credited.',
+        tone: SystemAlertTone.bossCleared,
+        highlights: [
+          '${scheduledToday.length}/${scheduledToday.length} CLEARED',
+          '+$dailyClearBonusXp BONUS XP',
+        ],
+        buttonLabel: 'CLAIM BONUS',
+      ),
+    );
+    await _soundService.play(SystemSoundCue.bossCleared);
+    await _hapticService.heavy();
+    await _checkLevelAndRankUp(prevLevel, prevRank);
+    return true;
   }
 
   Future<void> _checkLevelAndRankUp(int prevLevel, PlayerRank prevRank) async {

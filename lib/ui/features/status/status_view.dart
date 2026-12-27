@@ -10,7 +10,7 @@ import '../system_controller.dart';
 import 'stat_editor_sheet.dart';
 import 'titles_sheet.dart';
 
-class StatusView extends StatelessWidget {
+class StatusView extends StatefulWidget {
   const StatusView({
     super.key,
     required this.controller,
@@ -21,8 +21,16 @@ class StatusView extends StatelessWidget {
   final VoidCallback onNavigateToQuests;
 
   @override
+  State<StatusView> createState() => _StatusViewState();
+}
+
+class _StatusViewState extends State<StatusView> {
+  bool _isReordering = false;
+
+  @override
   Widget build(BuildContext context) {
     final hud = context.hud;
+    final controller = widget.controller;
 
     return ListenableBuilder(
       listenable: controller,
@@ -32,6 +40,8 @@ class StatusView extends StatelessWidget {
         final rank = controller.playerRank;
         final overall = controller.overallConsistency;
         final activeStats = controller.activeStats;
+        final archivedStats = controller.archivedStats;
+        final isReordering = _isReordering && activeStats.length > 1;
         final failedQuests = controller.activeQuests
             .where(
               (q) =>
@@ -69,7 +79,7 @@ class StatusView extends StatelessWidget {
             ],
           ),
           body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 48),
             children: [
               // Player Status Card
               SystemFrame(
@@ -324,7 +334,7 @@ class StatusView extends StatelessWidget {
                 const SizedBox(height: 12),
                 SystemFrame(
                   isAlert: true,
-                  onTap: onNavigateToQuests,
+                  onTap: widget.onNavigateToQuests,
                   padding: const EdgeInsets.all(14),
                   child: Row(
                     children: [
@@ -380,18 +390,40 @@ class StatusView extends StatelessWidget {
               const SizedBox(height: 18),
               SystemSectionHeader(
                 title: 'Custom Stats (${activeStats.length})',
-                trailing: TextButton.icon(
-                  onPressed: () =>
-                      StatEditorSheet.show(context, controller: controller),
-                  icon: Icon(Icons.add, size: 16, color: hud.primary),
-                  label: Text(
-                    'ADD STAT',
-                    style: TextStyle(
-                      color: hud.primary,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 11.5,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (activeStats.length > 1)
+                      IconButton(
+                        key: const Key('toggle_reorder_stats_btn'),
+                        tooltip: isReordering
+                            ? 'Done reordering stats'
+                            : 'Reorder stats',
+                        onPressed: () => setState(() {
+                          _isReordering = !_isReordering;
+                        }),
+                        icon: Icon(
+                          isReordering
+                              ? Icons.check_rounded
+                              : Icons.swap_vert_rounded,
+                          size: 20,
+                          color: isReordering ? hud.optimal : hud.textSecondary,
+                        ),
+                      ),
+                    TextButton.icon(
+                      onPressed: () =>
+                          StatEditorSheet.show(context, controller: controller),
+                      icon: Icon(Icons.add, size: 16, color: hud.primary),
+                      label: Text(
+                        'ADD',
+                        style: TextStyle(
+                          color: hud.primary,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 11.5,
+                        ),
+                      ),
                     ),
-                  ),
+                  ],
                 ),
               ),
               const SizedBox(height: 8),
@@ -433,6 +465,73 @@ class StatusView extends StatelessWidget {
                     ],
                   ),
                 )
+              else if (isReordering)
+                ReorderableListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  buildDefaultDragHandles: false,
+                  itemCount: activeStats.length,
+                  onReorder: (oldIndex, newIndex) {
+                    controller.reorderActiveStats(oldIndex, newIndex);
+                  },
+                  itemBuilder: (context, index) {
+                    final stat = activeStats[index];
+                    final color = Color(stat.colorHex);
+                    final lp = controller.progressionEngine
+                        .statLevelProgress(stat.totalXp);
+                    return Padding(
+                      key: ValueKey('reorder_stat_${stat.id}'),
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: SystemFrame(
+                        accentColor: color,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          children: [
+                            ReorderableDragStartListener(
+                              index: index,
+                              child: Padding(
+                                padding: const EdgeInsets.all(8),
+                                child: Icon(
+                                  Icons.drag_handle_rounded,
+                                  color: color,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Icon(
+                              StatVisualCatalog.iconFor(stat.iconKey),
+                              color: color,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                '${stat.name} (${stat.code.toUpperCase()})',
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: hud.textPrimary,
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              'LV.${lp.level}',
+                              style: TextStyle(
+                                color: color,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                )
               else
                 ...activeStats.map(
                   (stat) => Padding(
@@ -443,6 +542,76 @@ class StatusView extends StatelessWidget {
                     ),
                   ),
                 ),
+
+              if (archivedStats.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Container(
+                  decoration: BoxDecoration(
+                    color: hud.surfaceElevated,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: hud.borderMuted),
+                  ),
+                  child: Theme(
+                    data: Theme.of(context).copyWith(
+                      dividerColor: Colors.transparent,
+                    ),
+                    child: ExpansionTile(
+                      key: const Key('archived_stats_tile'),
+                      tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+                      childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                      title: Text(
+                        'Archived Stats (${archivedStats.length})',
+                        style: TextStyle(
+                          color: hud.textSecondary,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      subtitle: Text(
+                        'XP still counts toward Overall Player Level',
+                        style: TextStyle(
+                          color: hud.textSecondary,
+                          fontSize: 11,
+                        ),
+                      ),
+                      children: archivedStats.map((stat) {
+                        final color = Color(stat.colorHex);
+                        final lp = controller.progressionEngine
+                            .statLevelProgress(stat.totalXp);
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Row(
+                            children: [
+                              Icon(
+                                StatVisualCatalog.iconFor(stat.iconKey),
+                                color: color,
+                                size: 18,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  '${stat.name} · LV.${lp.level}',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: hud.textPrimary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              OutlinedButton(
+                                key: Key('restore_stat_${stat.id}'),
+                                onPressed: () =>
+                                    controller.toggleArchiveStat(stat),
+                                child: const Text('RESTORE'),
+                              ),
+                            ],
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         );

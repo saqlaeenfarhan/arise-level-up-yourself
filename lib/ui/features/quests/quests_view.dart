@@ -15,7 +15,7 @@ import 'quest_timer_sheet.dart';
 
 enum _QuestTab { recurring, dungeons }
 
-enum _QuestFilter { today, all, failed }
+enum _QuestFilter { today, all, failed, archived }
 
 class QuestsView extends StatefulWidget {
   const QuestsView({
@@ -32,6 +32,12 @@ class QuestsView extends StatefulWidget {
 class _QuestsViewState extends State<QuestsView> {
   _QuestTab _tab = _QuestTab.recurring;
   _QuestFilter _filter = _QuestFilter.today;
+  bool _isYesterdayMode = false;
+  bool _isReordering = false;
+
+  String get _activeDateKey => _isYesterdayMode
+      ? widget.controller.yesterdayKey
+      : widget.controller.todayKey;
 
   @override
   Widget build(BuildContext context) {
@@ -41,6 +47,7 @@ class _QuestsViewState extends State<QuestsView> {
       listenable: widget.controller,
       builder: (context, _) {
         final quests = widget.controller.activeQuests;
+        final archivedQuests = widget.controller.archivedQuests;
         final failedCount = quests
             .where(
               (q) =>
@@ -48,31 +55,33 @@ class _QuestsViewState extends State<QuestsView> {
                   ConsistencyStatus.failed,
             )
             .length;
+        final canReorder = _tab == _QuestTab.recurring &&
+            _filter == _QuestFilter.all &&
+            quests.length > 1;
+        final isReordering = canReorder && _isReordering;
+        final showDateSwitch = _tab == _QuestTab.recurring &&
+            (_filter == _QuestFilter.today || _filter == _QuestFilter.all) &&
+            !isReordering;
 
         return Scaffold(
           appBar: AppBar(
             title: const Text('QUESTS'),
             actions: [
-              IconButton(
-                key: const Key('create_quest_or_boss_btn'),
-                tooltip: _tab == _QuestTab.recurring
-                    ? 'New Recurring Quest'
-                    : 'New Dungeon / Boss Goal',
-                onPressed: () {
-                  if (_tab == _QuestTab.recurring) {
-                    QuestEditorSheet.show(
-                      context,
-                      controller: widget.controller,
-                    );
-                  } else {
-                    BossEditorSheet.show(
-                      context,
-                      controller: widget.controller,
-                    );
-                  }
-                },
-                icon: Icon(Icons.add_box_outlined, color: hud.primary),
-              ),
+              if (canReorder)
+                IconButton(
+                  key: const Key('toggle_reorder_quests_btn'),
+                  tooltip:
+                      isReordering ? 'Done reordering' : 'Reorder quests',
+                  onPressed: () => setState(() {
+                    _isReordering = !_isReordering;
+                  }),
+                  icon: Icon(
+                    isReordering
+                        ? Icons.check_rounded
+                        : Icons.swap_vert_rounded,
+                    color: isReordering ? hud.optimal : hud.primary,
+                  ),
+                ),
             ],
           ),
           body: Column(
@@ -104,14 +113,16 @@ class _QuestsViewState extends State<QuestsView> {
                       ),
                     ],
                     selected: {_tab},
-                    onSelectionChanged: (set) =>
-                        setState(() => _tab = set.first),
+                    onSelectionChanged: (set) => setState(() {
+                      _tab = set.first;
+                      _isReordering = false;
+                    }),
                   ),
                 ),
               ),
               if (_tab == _QuestTab.recurring)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                   child: Align(
                     alignment: Alignment.centerLeft,
                     child: SingleChildScrollView(
@@ -119,63 +130,323 @@ class _QuestsViewState extends State<QuestsView> {
                       child: Row(
                         children: [
                           ChoiceChip(
-                            label: const Text('Today'),
+                            label: Text(_isYesterdayMode ? 'Yesterday' : 'Today'),
                             selected: _filter == _QuestFilter.today,
-                            onSelected: (_) =>
-                                setState(() => _filter = _QuestFilter.today),
+                            onSelected: (_) => setState(() {
+                              _filter = _QuestFilter.today;
+                              _isReordering = false;
+                            }),
                           ),
                           const SizedBox(width: 8),
                           ChoiceChip(
                             label: Text('All (${quests.length})'),
                             selected: _filter == _QuestFilter.all,
-                            onSelected: (_) =>
-                                setState(() => _filter = _QuestFilter.all),
+                            onSelected: (_) => setState(() {
+                              _filter = _QuestFilter.all;
+                            }),
                           ),
                           const SizedBox(width: 8),
                           ChoiceChip(
                             label: Text(
                               'Failed ($failedCount)',
                               style: TextStyle(
-                                color: failedCount > 0 ? hud.danger : null,
+                                color: failedCount > 0 ? hud.dangerText : null,
                                 fontWeight:
                                     failedCount > 0 ? FontWeight.w800 : null,
                               ),
                             ),
                             selected: _filter == _QuestFilter.failed,
-                            onSelected: (_) =>
-                                setState(() => _filter = _QuestFilter.failed),
+                            onSelected: (_) => setState(() {
+                              _filter = _QuestFilter.failed;
+                              _isReordering = false;
+                            }),
                           ),
+                          if (archivedQuests.isNotEmpty ||
+                              _filter == _QuestFilter.archived) ...[
+                            const SizedBox(width: 8),
+                            ChoiceChip(
+                              key: const Key('filter_archived_quests'),
+                              label: Text('Archived (${archivedQuests.length})'),
+                              selected: _filter == _QuestFilter.archived,
+                              onSelected: (_) => setState(() {
+                                _filter = _QuestFilter.archived;
+                                _isReordering = false;
+                              }),
+                            ),
+                          ],
                         ],
                       ),
                     ),
                   ),
                 ),
+              if (showDateSwitch)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          Text(
+                            'LOG:',
+                            style: TextStyle(
+                              color: hud.textSecondary,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 1.1,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          ChoiceChip(
+                            key: const Key('date_mode_today'),
+                            label: const Text('Today'),
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            selected: !_isYesterdayMode,
+                            onSelected: (_) =>
+                                setState(() => _isYesterdayMode = false),
+                          ),
+                          const SizedBox(width: 6),
+                          ChoiceChip(
+                            key: const Key('date_mode_yesterday'),
+                            label: const Text('Yesterday'),
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            selected: _isYesterdayMode,
+                            onSelected: (_) =>
+                                setState(() => _isYesterdayMode = true),
+                          ),
+                          if (_isYesterdayMode) ...[
+                            const SizedBox(width: 8),
+                            Text(
+                              'Grace (${widget.controller.yesterdayKey})',
+                              style: TextStyle(
+                                color: hud.atRisk,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              if (isReordering)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: SystemFrame(
+                    accentColor: hud.primary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.drag_indicator_rounded,
+                          color: hud.primary,
+                          size: 18,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Drag handles to reorder quests. Tap the check icon when done.',
+                            style: TextStyle(
+                              color: hud.textSecondary,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               Expanded(
                 child: _tab == _QuestTab.recurring
-                    ? _buildRecurringList(context, quests)
+                    ? (_filter == _QuestFilter.archived
+                        ? _buildArchivedList(context, archivedQuests)
+                        : isReordering
+                            ? _buildReorderableQuests(context, quests)
+                            : _buildRecurringList(context, quests))
                     : _buildDungeonsList(context, widget.controller.bosses),
               ),
             ],
           ),
-          floatingActionButton: FloatingActionButton.extended(
-            key: const Key('quests_fab'),
-            backgroundColor: hud.primary,
-            foregroundColor: hud.canvas,
-            onPressed: () {
-              if (_tab == _QuestTab.recurring) {
-                QuestEditorSheet.show(context, controller: widget.controller);
-              } else {
-                BossEditorSheet.show(context, controller: widget.controller);
-              }
-            },
-            icon: const Icon(Icons.add),
-            label: Text(
-              _tab == _QuestTab.recurring ? 'NEW QUEST' : 'NEW DUNGEON',
-              style: const TextStyle(
-                fontWeight: FontWeight.w900,
-                letterSpacing: 1.0,
-              ),
+          floatingActionButton: isReordering
+              ? null
+              : FloatingActionButton.extended(
+                  key: const Key('quests_fab'),
+                  backgroundColor: hud.primary,
+                  foregroundColor: hud.canvas,
+                  onPressed: () {
+                    if (_tab == _QuestTab.recurring) {
+                      QuestEditorSheet.show(
+                        context,
+                        controller: widget.controller,
+                      );
+                    } else {
+                      BossEditorSheet.show(
+                        context,
+                        controller: widget.controller,
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.add),
+                  label: Text(
+                    _tab == _QuestTab.recurring ? 'NEW QUEST' : 'NEW DUNGEON',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 1.0,
+                    ),
+                  ),
+                ),
+        );
+      },
+    );
+  }
+
+  Widget _buildReorderableQuests(BuildContext context, List<Quest> quests) {
+    final hud = context.hud;
+    return ReorderableListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 36),
+      buildDefaultDragHandles: false,
+      itemCount: quests.length,
+      onReorder: (oldIndex, newIndex) {
+        widget.controller.reorderActiveQuests(oldIndex, newIndex);
+      },
+      itemBuilder: (context, index) {
+        final quest = quests[index];
+        return Padding(
+          key: ValueKey('reorder_quest_${quest.id}'),
+          padding: const EdgeInsets.only(bottom: 10),
+          child: SystemFrame(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                ReorderableDragStartListener(
+                  index: index,
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Icon(
+                      Icons.drag_handle_rounded,
+                      color: hud.primary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        quest.title,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: hud.textPrimary,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      Text(
+                        '${quest.trackingType.name.toUpperCase()} · ${quest.scheduleType.name.toUpperCase()}',
+                        style: TextStyle(
+                          color: hud.textSecondary,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildArchivedList(BuildContext context, List<Quest> archivedQuests) {
+    final hud = context.hud;
+    if (archivedQuests.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: SystemFrame(
+            padding: const EdgeInsets.all(22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.archive_outlined, color: hud.textSecondary, size: 34),
+                const SizedBox(height: 10),
+                Text(
+                  'No Archived Quests',
+                  style: TextStyle(
+                    color: hud.textPrimary,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Archive any quest from its edit sheet to pause consistency tracking while keeping all past logs and XP.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: hud.textSecondary, fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 112),
+      itemCount: archivedQuests.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 10),
+      itemBuilder: (context, index) {
+        final quest = archivedQuests[index];
+        return SystemFrame(
+          accentColor: hud.textSecondary,
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      quest.title,
+                      style: TextStyle(
+                        color: hud.textPrimary,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      'PAUSED · History & XP preserved',
+                      style: TextStyle(
+                        color: hud.textSecondary,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                key: Key('restore_quest_${quest.id}'),
+                onPressed: () => widget.controller.toggleArchiveQuest(quest),
+                child: const Text('RESTORE'),
+              ),
+            ],
           ),
         );
       },
@@ -184,18 +455,32 @@ class _QuestsViewState extends State<QuestsView> {
 
   Widget _buildRecurringList(BuildContext context, List<Quest> allQuests) {
     final hud = context.hud;
+    final yesterdayDate = SystemDateUtils.addDays(
+      SystemDateUtils.dateOnly(widget.controller.now),
+      -1,
+    );
     final filtered = allQuests.where((q) {
       final report = widget.controller.reportForQuest(q.id);
       switch (_filter) {
         case _QuestFilter.today:
+          if (_isYesterdayMode) {
+            return q.isScheduledOnDate(yesterdayDate) ||
+                (report?.status == ConsistencyStatus.failed);
+          }
           return (report?.isScheduledToday ?? true) ||
               (report?.status == ConsistencyStatus.failed);
         case _QuestFilter.all:
           return true;
         case _QuestFilter.failed:
           return report?.status == ConsistencyStatus.failed;
+        case _QuestFilter.archived:
+          return false;
       }
     }).toList();
+
+    final showDailyBonusBanner = _filter == _QuestFilter.today &&
+        !_isYesterdayMode &&
+        widget.controller.dailyBonusClaimedToday;
 
     if (filtered.isEmpty) {
       return Center(
@@ -241,18 +526,47 @@ class _QuestsViewState extends State<QuestsView> {
       );
     }
 
+    final totalCount = filtered.length + (showDailyBonusBanner ? 1 : 0);
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(16, 2, 16, 112),
-      itemCount: filtered.length,
+      itemCount: totalCount,
       separatorBuilder: (_, __) => const SizedBox(height: 12),
       itemBuilder: (context, index) {
-        final quest = filtered[index];
+        if (showDailyBonusBanner && index == 0) {
+          return SystemFrame(
+            key: const Key('daily_clear_bonus_banner'),
+            accentColor: hud.optimal,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              children: [
+                Icon(Icons.verified_rounded, color: hud.optimal, size: 22),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'ALL DAILY QUESTS CLEARED · +${SystemController.dailyClearBonusXp} BONUS XP CLAIMED',
+                    style: TextStyle(
+                      color: hud.optimal,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.7,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        final questIndex = showDailyBonusBanner ? index - 1 : index;
+        final quest = filtered[questIndex];
         final report = widget.controller.reportForQuest(quest.id)!;
-        final todayLog = widget.controller.todayLogForQuest(quest.id);
+        final dateKey = _activeDateKey;
+        final dateLog = widget.controller.logForQuestOnDate(quest.id, dateKey);
         return _QuestCard(
           quest: quest,
           report: report,
-          todayLog: todayLog,
+          dateLog: dateLog,
+          dateKey: dateKey,
+          isYesterday: _isYesterdayMode,
           controller: widget.controller,
         );
       },
@@ -311,26 +625,30 @@ class _QuestCard extends StatelessWidget {
   const _QuestCard({
     required this.quest,
     required this.report,
-    required this.todayLog,
+    required this.dateLog,
+    required this.dateKey,
+    required this.isYesterday,
     required this.controller,
   });
 
   final Quest quest;
   final QuestConsistencyReport report;
-  final QuestLog? todayLog;
+  final QuestLog? dateLog;
+  final String dateKey;
+  final bool isYesterday;
   final SystemController controller;
 
   @override
   Widget build(BuildContext context) {
     final hud = context.hud;
     final isFailed = report.status == ConsistencyStatus.failed;
-    final isDoneToday = todayLog?.isCompleted ?? false;
-    final progressValue = todayLog?.progressValue ?? 0;
+    final isDoneForDate = dateLog?.isCompleted ?? false;
+    final progressValue = dateLog?.progressValue ?? 0;
     final statusColor = ConsistencyStatusPill.colorFor(report, hud);
 
     return SystemFrame(
       isAlert: isFailed,
-      accentColor: isDoneToday && !isFailed ? hud.optimal : statusColor,
+      accentColor: isDoneForDate && !isFailed ? hud.optimal : statusColor,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -368,7 +686,7 @@ class _QuestCard extends StatelessWidget {
                         fontSize: 16,
                         fontWeight: FontWeight.w800,
                         decoration:
-                            isDoneToday ? TextDecoration.lineThrough : null,
+                            isDoneForDate ? TextDecoration.lineThrough : null,
                       ),
                     ),
                     if (quest.description.isNotEmpty) ...[
@@ -466,7 +784,7 @@ class _QuestCard extends StatelessWidget {
 
           const SizedBox(height: 12),
           // Mode-specific interaction controls
-          _buildActionRow(context, isDoneToday, progressValue),
+          _buildActionRow(context, isDoneForDate, progressValue),
 
           // Penalty Quest CTA when FAILED
           if (isFailed) ...[
@@ -500,10 +818,11 @@ class _QuestCard extends StatelessWidget {
 
   Widget _buildActionRow(
     BuildContext context,
-    bool isDoneToday,
+    bool isDoneForDate,
     int progressValue,
   ) {
     final hud = context.hud;
+    final dayLabel = isYesterday ? 'YESTERDAY' : 'TODAY';
 
     switch (quest.trackingType) {
       case QuestTrackingType.check:
@@ -512,19 +831,25 @@ class _QuestCard extends StatelessWidget {
           child: FilledButton.icon(
             key: Key('check_quest_${quest.id}'),
             style: FilledButton.styleFrom(
-              backgroundColor:
-                  isDoneToday ? hud.optimal.withValues(alpha: 0.18) : hud.primary,
-              foregroundColor: isDoneToday ? hud.optimal : hud.canvas,
-              side: isDoneToday ? BorderSide(color: hud.optimal) : null,
+              backgroundColor: isDoneForDate
+                  ? hud.optimal.withValues(alpha: 0.18)
+                  : (isYesterday ? hud.atRisk : hud.primary),
+              foregroundColor: isDoneForDate ? hud.optimal : hud.canvas,
+              side: isDoneForDate ? BorderSide(color: hud.optimal) : null,
             ),
-            onPressed: () => controller.toggleCheckQuest(quest),
+            onPressed: () =>
+                controller.toggleCheckQuest(quest, dateKey: dateKey),
             icon: Icon(
-              isDoneToday
+              isDoneForDate
                   ? Icons.check_circle_rounded
                   : Icons.radio_button_unchecked_rounded,
               size: 19,
             ),
-            label: Text(isDoneToday ? 'COMPLETED TODAY' : 'COMPLETE QUEST'),
+            label: Text(
+              isDoneForDate
+                  ? 'COMPLETED $dayLabel'
+                  : (isYesterday ? 'LOG YESTERDAY' : 'COMPLETE QUEST'),
+            ),
           ),
         );
 
@@ -538,10 +863,10 @@ class _QuestCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    'TODAY: $progressValue / ${quest.targetValue}$unit',
+                    '$dayLabel: $progressValue / ${quest.targetValue}$unit',
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: isDoneToday ? hud.optimal : hud.textPrimary,
+                      color: isDoneForDate ? hud.optimal : hud.textPrimary,
                       fontWeight: FontWeight.w800,
                       fontSize: 12.5,
                       fontFeatures: const [FontFeature.tabularFigures()],
@@ -552,7 +877,7 @@ class _QuestCard extends StatelessWidget {
                 Text(
                   '${((progressValue / quest.targetValue) * 100).clamp(0, 100).round()}%',
                   style: TextStyle(
-                    color: isDoneToday ? hud.optimal : hud.primary,
+                    color: isDoneForDate ? hud.optimal : hud.primary,
                     fontWeight: FontWeight.w900,
                     fontSize: 12.5,
                   ),
@@ -562,9 +887,9 @@ class _QuestCard extends StatelessWidget {
             const SizedBox(height: 6),
             NeonProgressBar(
               value: progressValue / quest.targetValue,
-              color: isDoneToday ? hud.optimal : hud.primary,
+              color: isDoneForDate ? hud.optimal : hud.primary,
               height: 6,
-              semanticLabel: '${quest.title} progress today',
+              semanticLabel: '${quest.title} progress $dayLabel',
             ),
             const SizedBox(height: 8),
             Row(
@@ -573,7 +898,11 @@ class _QuestCard extends StatelessWidget {
                   label: 'Decrease ${quest.title} by 1',
                   child: OutlinedButton(
                     onPressed: progressValue > 0
-                        ? () => controller.incrementQuestProgress(quest, -1)
+                        ? () => controller.incrementQuestProgress(
+                              quest,
+                              -1,
+                              dateKey: dateKey,
+                            )
                         : null,
                     style: OutlinedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(
@@ -591,8 +920,11 @@ class _QuestCard extends StatelessWidget {
                     label: 'Increase ${quest.title} by 1',
                     child: OutlinedButton(
                       key: Key('counter_inc1_${quest.id}'),
-                      onPressed: () =>
-                          controller.incrementQuestProgress(quest, 1),
+                      onPressed: () => controller.incrementQuestProgress(
+                        quest,
+                        1,
+                        dateKey: dateKey,
+                      ),
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 10),
                         minimumSize: const Size(48, 48),
@@ -606,8 +938,11 @@ class _QuestCard extends StatelessWidget {
                   child: Semantics(
                     label: 'Increase ${quest.title} by $stepBig',
                     child: OutlinedButton(
-                      onPressed: () =>
-                          controller.incrementQuestProgress(quest, stepBig),
+                      onPressed: () => controller.incrementQuestProgress(
+                        quest,
+                        stepBig,
+                        dateKey: dateKey,
+                      ),
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 10),
                         minimumSize: const Size(48, 48),
@@ -618,24 +953,25 @@ class _QuestCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 Semantics(
-                  label: isDoneToday
+                  label: isDoneForDate
                       ? 'Reset ${quest.title} progress'
                       : 'Complete ${quest.title} target',
                   child: FilledButton(
                     key: Key('counter_complete_${quest.id}'),
                     onPressed: () => controller.updateQuestProgress(
                       quest,
-                      isDoneToday ? 0 : quest.targetValue,
+                      isDoneForDate ? 0 : quest.targetValue,
+                      dateKey: dateKey,
                     ),
                     style: FilledButton.styleFrom(
-                      backgroundColor: isDoneToday ? hud.optimal : hud.primary,
+                      backgroundColor: isDoneForDate ? hud.optimal : hud.primary,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
                         vertical: 10,
                       ),
                       minimumSize: const Size(48, 48),
                     ),
-                    child: Text(isDoneToday ? 'DONE' : 'MAX'),
+                    child: Text(isDoneForDate ? 'DONE' : 'MAX'),
                   ),
                 ),
               ],
@@ -651,9 +987,9 @@ class _QuestCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'TODAY: $progressValue / ${quest.targetValue} min',
+                    '$dayLabel: $progressValue / ${quest.targetValue} min',
                     style: TextStyle(
-                      color: isDoneToday ? hud.optimal : hud.textPrimary,
+                      color: isDoneForDate ? hud.optimal : hud.textPrimary,
                       fontWeight: FontWeight.w800,
                       fontSize: 12.5,
                     ),
@@ -661,7 +997,7 @@ class _QuestCard extends StatelessWidget {
                   const SizedBox(height: 5),
                   NeonProgressBar(
                     value: progressValue / quest.targetValue,
-                    color: isDoneToday ? hud.optimal : hud.primary,
+                    color: isDoneForDate ? hud.optimal : hud.primary,
                     height: 6,
                   ),
                 ],
@@ -671,7 +1007,7 @@ class _QuestCard extends StatelessWidget {
             FilledButton.icon(
               key: Key('timer_quest_${quest.id}'),
               style: FilledButton.styleFrom(
-                backgroundColor: isDoneToday ? hud.optimal : hud.primary,
+                backgroundColor: isDoneForDate ? hud.optimal : hud.primary,
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               ),
@@ -679,9 +1015,10 @@ class _QuestCard extends StatelessWidget {
                 context,
                 controller: controller,
                 quest: quest,
+                dateKey: isYesterday ? dateKey : null,
               ),
               icon: const Icon(Icons.timer_rounded, size: 18),
-              label: Text(isDoneToday ? 'LOGGED' : 'TIMER'),
+              label: Text(isDoneForDate ? 'LOGGED' : 'TIMER'),
             ),
           ],
         );

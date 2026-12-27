@@ -3,6 +3,7 @@ import 'package:arise/data/database/app_database.dart';
 import 'package:arise/data/repositories/system_repository.dart';
 import 'package:arise/data/services/backup_service.dart';
 import 'package:arise/data/services/haptic_service.dart';
+import 'package:arise/data/services/home_widget_sync_service.dart';
 import 'package:arise/data/services/notification_service.dart';
 import 'package:arise/data/services/sound_service.dart';
 import 'package:arise/domain/engines/consistency_engine.dart';
@@ -32,9 +33,10 @@ void main() {
       consistencyEngine: const ConsistencyEngine(),
       progressionEngine: const ProgressionEngine(),
       soundService: SoundService(enabled: false, platformSupported: false),
-      hapticService: HapticService(enabled: false),
+      hapticService: HapticService(enabled: false, platformSupported: false),
       notificationService: NotificationService(enabled: false),
       backupService: BackupService(repo),
+      homeWidgetSyncService: HomeWidgetSyncService(enabled: false),
       clock: () => fixedNow ?? DateTime(2026, 2, 15, 10, 0),
     );
     await controller.initialize();
@@ -43,7 +45,7 @@ void main() {
 
   Future<void> flushAsync(WidgetTester tester) async {
     await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await Future<void>.delayed(const Duration(milliseconds: 120));
     });
     await tester.pumpAndSettle();
   }
@@ -97,7 +99,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('stat_name_input')), 'Guitar');
     await tester.enterText(find.byKey(const Key('stat_code_input')), 'GTR');
-    await tester.tap(find.byKey(const Key('save_stat_btn')));
+    final saveStatBtn = find.byKey(const Key('save_stat_btn'));
+    await tester.ensureVisible(saveStatBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(saveStatBtn);
     await flushAsync(tester);
 
     expect(
@@ -349,10 +354,20 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Dismiss any startup title popup
-    while (find.text('CONFIRM').evaluate().isNotEmpty) {
-      await tester.tap(find.text('CONFIRM'));
-      await tester.pumpAndSettle();
+    // Dismiss any startup title / daily bonus / level up popups
+    for (var i = 0; i < 6; i++) {
+      if (find.text('CONFIRM').evaluate().isNotEmpty) {
+        await tester.tap(find.text('CONFIRM'));
+        await tester.pumpAndSettle();
+      } else if (find.text('CLAIM BONUS').evaluate().isNotEmpty) {
+        await tester.tap(find.text('CLAIM BONUS'));
+        await tester.pumpAndSettle();
+      } else if (find.text('ARISE').evaluate().isNotEmpty) {
+        await tester.tap(find.text('ARISE'));
+        await tester.pumpAndSettle();
+      } else {
+        break;
+      }
     }
 
     // Visit Quests -> Dungeons -> open overdue Boss editor & tap Deadline picker (must not crash!)
@@ -388,5 +403,280 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('System'));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+      'Yesterday grace log, Daily Clear +25 XP bonus, Archive/Restore, Reorder, and Editor presets',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final now = DateTime(2026, 2, 15, 10, 0);
+    final harness = (await tester.runAsync(() async {
+      final h = await createTestHarness(fixedNow: now);
+      await h.repo.saveProfile(
+        h.controller.profile.copyWith(
+          playerName: 'Monarch Tester',
+          onboardingCompleted: true,
+        ),
+      );
+      await h.controller.initialize();
+
+      final s1 = await h.controller.saveStat(
+        name: 'Coding',
+        code: 'COD',
+        iconKey: 'code',
+        colorHex: 0xFF00E5FF,
+      );
+      final s2 = await h.controller.saveStat(
+        name: 'Strength',
+        code: 'STR',
+        iconKey: 'fitness',
+        colorHex: 0xFFFF6B8B,
+      );
+      await h.controller.saveQuest(
+        title: 'Morning Code',
+        description: '',
+        trackingType: QuestTrackingType.check,
+        targetValue: 1,
+        unitLabel: '',
+        scheduleType: QuestScheduleType.daily,
+        weekdaysMask: SystemDateUtils.allWeekdaysMask,
+        weeklyTarget: 5,
+        windowDays: 14,
+        minThreshold: 0.70,
+        graceDays: 3,
+        penaltyTitle: '',
+        penaltyXp: 30,
+        statRewards: [QuestStatReward(statId: s1.id, xpAmount: 20)],
+      );
+      await h.controller.saveQuest(
+        title: 'Push-Ups',
+        description: '',
+        trackingType: QuestTrackingType.check,
+        targetValue: 1,
+        unitLabel: '',
+        scheduleType: QuestScheduleType.daily,
+        weekdaysMask: SystemDateUtils.allWeekdaysMask,
+        weeklyTarget: 5,
+        windowDays: 14,
+        minThreshold: 0.70,
+        graceDays: 3,
+        penaltyTitle: '',
+        penaltyXp: 30,
+        statRewards: [QuestStatReward(statId: s2.id, xpAmount: 20)],
+      );
+
+      // Verify Reorder persists across reload for both stats and quests
+      await h.controller.reorderActiveStats(0, 2);
+      expect(h.controller.activeStats.first.name, 'Strength');
+      await h.controller.reorderActiveQuests(0, 2);
+      expect(h.controller.activeQuests.first.title, 'Push-Ups');
+
+      // Reload from DB and verify sort order persisted
+      await h.controller.initialize();
+      expect(h.controller.activeStats.first.name, 'Strength');
+      expect(h.controller.activeQuests.first.title, 'Push-Ups');
+
+      // Verify Archive & Restore preserves XP and logs
+      await h.controller.toggleArchiveStat(h.controller.activeStats.last);
+      expect(h.controller.activeStats.length, 1);
+      expect(h.controller.archivedStats.length, 1);
+      return h;
+    }))!;
+
+    addTearDown(() async {
+      harness.controller.dispose();
+      await tester.runAsync(() => harness.db.close());
+    });
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(
+          size: Size(360, 780),
+          textScaler: TextScaler.linear(1.3),
+        ),
+        child: AriseApp(controller: harness.controller),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. Status tab shows Archived Stats drawer -> expand & restore Coding stat
+    final statusList = find.byType(Scrollable).first;
+    final archivedTile = find.byKey(const Key('archived_stats_tile'));
+    await tester.scrollUntilVisible(
+      archivedTile,
+      250,
+      scrollable: statusList,
+    );
+    await tester.drag(statusList, const Offset(0, -180));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Archived Stats (1)'));
+    await tester.pumpAndSettle();
+    await tester.drag(statusList, const Offset(0, -200));
+    await tester.pumpAndSettle();
+    final codingId = harness.controller.archivedStats.first.id;
+    await tester.tap(find.byKey(Key('restore_stat_$codingId')));
+    await flushAsync(tester);
+    expect(harness.controller.activeStats.length, 2);
+
+    // 2. Stat editor quick preset chip fills name/code cleanly
+    await tester.tap(find.byKey(const Key('add_stat_appbar_btn')));
+    await tester.pumpAndSettle();
+    final focusPreset = find.byKey(const Key('stat_preset_Focus'));
+    await tester.ensureVisible(focusPreset);
+    await tester.pumpAndSettle();
+    await tester.tap(focusPreset);
+    await tester.pumpAndSettle();
+    expect(find.text('Focus'), findsWidgets);
+    Navigator.of(tester.element(find.byKey(const Key('stat_name_input'))))
+        .pop();
+    await tester.pumpAndSettle();
+
+    // 3. Quests tab -> Quest editor quick preset + collapsed consistency rules
+    await tester.tap(find.text('Quests'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('quests_fab')));
+    await tester.pumpAndSettle();
+    final pushupsPreset = find.byKey(const Key('quest_preset_50 Push-Ups'));
+    await tester.ensureVisible(pushupsPreset);
+    await tester.pumpAndSettle();
+    await tester.tap(pushupsPreset);
+    await tester.pumpAndSettle();
+    final rulesTile = find.byKey(const Key('consistency_rules_tile'));
+    final editorScroll = find
+        .byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        )
+        .last;
+    await tester.scrollUntilVisible(
+      rulesTile,
+      250,
+      scrollable: editorScroll,
+    );
+    expect(rulesTile, findsOneWidget);
+    Navigator.of(tester.element(rulesTile)).pop();
+    await tester.pumpAndSettle();
+
+    // 4. Yesterday grace logging via toggle
+    final q1 = harness.controller.activeQuests[0];
+    final q2 = harness.controller.activeQuests[1];
+
+    await tester.tap(find.byKey(const Key('date_mode_yesterday')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Grace ('), findsOneWidget);
+
+    final questsListScroll = find
+        .byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        )
+        .last;
+    final q1Btn = find.byKey(Key('check_quest_${q1.id}'));
+    await tester.ensureVisible(q1Btn);
+    await tester.pumpAndSettle();
+    await tester.tap(q1Btn);
+    await flushAsync(tester);
+    while (find.text('CONFIRM').evaluate().isNotEmpty) {
+      await tester.tap(find.text('CONFIRM'));
+      await tester.pumpAndSettle();
+    }
+    expect(
+      harness.controller
+          .logForQuestOnDate(q1.id, harness.controller.yesterdayKey)
+          ?.isCompleted,
+      isTrue,
+    );
+    expect(
+      harness.controller.todayLogForQuest(q1.id)?.isCompleted ?? false,
+      isFalse,
+    );
+    expect(harness.controller.dailyBonusClaimedToday, isFalse);
+
+    // 5. Switch back to Today and complete BOTH scheduled quests -> triggers +25 bonus XP once
+    await tester.tap(find.byKey(const Key('date_mode_today')));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(q1Btn);
+    await tester.pumpAndSettle();
+    await tester.tap(q1Btn);
+    await flushAsync(tester);
+    while (find.text('CONFIRM').evaluate().isNotEmpty) {
+      await tester.tap(find.text('CONFIRM'));
+      await tester.pumpAndSettle();
+    }
+    expect(
+      harness.controller.todayLogForQuest(q1.id)?.isCompleted,
+      isTrue,
+      reason: 'q1 should be completed today',
+    );
+
+    final q2Btn = find.byKey(Key('check_quest_${q2.id}'));
+    await tester.scrollUntilVisible(
+      q2Btn,
+      150,
+      scrollable: questsListScroll,
+    );
+    await tester.drag(questsListScroll, const Offset(0, -100));
+    await tester.pumpAndSettle();
+    await tester.tap(q2Btn);
+    await flushAsync(tester);
+    expect(
+      harness.controller.todayLogForQuest(q2.id)?.isCompleted,
+      isTrue,
+      reason: 'q2 should be completed today',
+    );
+    expect(
+      harness.controller.dailyBonusClaimedToday,
+      isTrue,
+      reason: 'daily bonus should be claimed once both quests are completed',
+    );
+
+    // Dismiss any unlocked title popup (e.g. Iron Consistency on 3rd log) before the daily bonus modal
+    while (find.text('CONFIRM').evaluate().isNotEmpty) {
+      await tester.tap(find.text('CONFIRM'));
+      await tester.pumpAndSettle();
+    }
+
+    // Daily clear bonus popup must appear!
+    expect(find.text('ALL DAILY QUESTS CLEARED'), findsOneWidget);
+    await tester.tap(find.text('CLAIM BONUS'));
+    await tester.pumpAndSettle();
+
+    for (var i = 0; i < 4; i++) {
+      if (find.text('CONFIRM').evaluate().isNotEmpty) {
+        await tester.tap(find.text('CONFIRM'));
+        await tester.pumpAndSettle();
+      } else if (find.text('ARISE').evaluate().isNotEmpty) {
+        await tester.tap(find.text('ARISE'));
+        await tester.pumpAndSettle();
+      } else {
+        break;
+      }
+    }
+
+    expect(harness.controller.dailyBonusClaimedToday, isTrue);
+    final bonusAfterFirstClear = harness.controller.profile.bonusXp;
+    expect(bonusAfterFirstClear, SystemController.dailyClearBonusXp);
+
+    // Unchecking and re-checking MUST NOT double-award daily clear bonus
+    await tester.runAsync(() async {
+      await harness.controller.toggleCheckQuest(q2);
+      await harness.controller.toggleCheckQuest(q2);
+    });
+    expect(harness.controller.profile.bonusXp, bonusAfterFirstClear);
+
+    // 6. Archive & restore a quest via controller and check Archived filter chip
+    await tester.runAsync(() => harness.controller.toggleArchiveQuest(q2));
+    await tester.pumpAndSettle();
+    final archivedFilter = find.byKey(const Key('filter_archived_quests'));
+    await tester.ensureVisible(archivedFilter);
+    await tester.pumpAndSettle();
+    await tester.tap(archivedFilter);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(Key('restore_quest_${q2.id}')));
+    await flushAsync(tester);
+    expect(harness.controller.archivedQuests, isEmpty);
   });
 }
